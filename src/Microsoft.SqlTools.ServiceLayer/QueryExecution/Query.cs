@@ -19,6 +19,7 @@ using Microsoft.SqlTools.ServiceLayer.BatchParser.ExecutionEngineCode;
 using Microsoft.SqlTools.ServiceLayer.Connection;
 using Microsoft.SqlTools.ServiceLayer.Connection.ReliableConnection;
 using Microsoft.SqlTools.ServiceLayer.QueryExecution.Contracts;
+using Microsoft.SqlTools.ServiceLayer.QueryExecution.Contracts.ExecuteRequests;
 using Microsoft.SqlTools.ServiceLayer.QueryExecution.DataStorage;
 using Microsoft.SqlTools.ServiceLayer.SqlContext;
 using Microsoft.SqlTools.Utility;
@@ -113,8 +114,9 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
         /// <param name="settings">Settings for how to execute the query, from the user</param>
         /// <param name="outputFactory">Factory for creating output files</param>
         /// <param name="isSqlCmdMode">Overrides <see cref="QueryExecutionSettings.IsSqlCmdMode"/> when specified</param>
-        /// <param name="autoDetectSqlCmdMode">
-        /// When SQLCMD mode is not otherwise enabled, enables it for this query if the query text contains SQLCMD syntax
+        /// <param name="sqlCmdMode">
+        /// When specified, determines SQLCMD mode for this query, taking precedence over <paramref name="isSqlCmdMode"/>
+        /// and <see cref="QueryExecutionSettings.IsSqlCmdMode"/>
         /// </param>
         public Query(
             string queryText,
@@ -125,7 +127,7 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
             bool applyExecutionSettings = false,
             SelectionData executionSelection = null,
             bool? isSqlCmdMode = null,
-            bool autoDetectSqlCmdMode = false)
+            SqlCmdMode? sqlCmdMode = null)
         {
             // Sanity check for input
             Validate.IsNotNull(nameof(queryText), queryText);
@@ -141,7 +143,7 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
             // Process the query into batches 
             BatchParserWrapper parser = new BatchParserWrapper();
             ExecutionEngineConditions conditions = null;
-            IsSqlCmdMode = ResolveSqlCmdMode(queryText, settings, isSqlCmdMode, autoDetectSqlCmdMode);
+            IsSqlCmdMode = ResolveSqlCmdMode(queryText, settings, isSqlCmdMode, sqlCmdMode);
             if (IsSqlCmdMode)
             {
                 conditions = new ExecutionEngineConditions() { IsSqlCmd = true };
@@ -179,21 +181,26 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
         }
 
         /// <summary>
-        /// Determines whether a query runs in SQLCMD mode. An explicit request value takes precedence over the
-        /// settings; if neither enables SQLCMD mode, auto-detection (when requested) inspects the query text.
+        /// Determines whether a query runs in SQLCMD mode. A requested <see cref="SqlCmdMode"/> takes precedence;
+        /// otherwise the legacy <paramref name="isSqlCmdMode"/> flag, then the settings, are used.
         /// </summary>
         internal static bool ResolveSqlCmdMode(
             string queryText,
             QueryExecutionSettings settings,
             bool? isSqlCmdMode,
-            bool autoDetectSqlCmdMode)
+            SqlCmdMode? sqlCmdMode)
         {
-            if (isSqlCmdMode ?? settings.IsSqlCmdMode)
+            switch (sqlCmdMode)
             {
-                return true;
+                case SqlCmdMode.On:
+                    return true;
+                case SqlCmdMode.Off:
+                    return false;
+                case SqlCmdMode.Auto:
+                    return SqlCmdSyntaxDetector.ContainsSqlCmdSyntax(queryText);
+                default:
+                    return isSqlCmdMode ?? settings.IsSqlCmdMode;
             }
-
-            return autoDetectSqlCmdMode && SqlCmdSyntaxDetector.ContainsSqlCmdSyntax(queryText);
         }
 
         private static SelectionData TranslateBatchSelectionToDocument(
