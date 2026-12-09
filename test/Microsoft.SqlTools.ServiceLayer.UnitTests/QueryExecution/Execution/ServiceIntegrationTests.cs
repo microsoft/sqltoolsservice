@@ -161,97 +161,65 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.QueryExecution.Execution
         private const string SqlCmdVariableQuery = ":setvar TestVar SqlCmdValue\r\nSELECT '$(TestVar)'";
 
         [Test]
-        public async Task ExecuteRequestWithSqlCmdModeParsesSqlCmdCommands()
+        public async Task ExecuteRequestWithSqlCmdModeOnParsesSqlCmdCommands()
         {
             var queryService = GetPrimedServiceWithScriptFile(SqlCmdVariableQuery);
 
-            CapturedQueryInfo capturedQuery = await CaptureCreatedQueryAsync(queryService, CreateSqlCmdQueryParams(isSqlCmdMode: true));
+            CapturedQueryInfo capturedQuery = await CaptureCreatedQueryAsync(queryService, CreateSqlCmdQueryParams(SqlCmdMode.On));
 
             Assert.AreEqual(1, capturedQuery.BatchTexts.Length);
             StringAssert.Contains("SELECT 'SqlCmdValue'", capturedQuery.BatchTexts[0]);
         }
 
-        [Test]
-        public async Task ExecuteRequestWithoutSqlCmdModeUsesQueryExecutionSettings()
-        {
-            var queryService = GetPrimedServiceWithScriptFile(SqlCmdVariableQuery);
-            queryService.ActiveQueryExecutionSettings[Constants.OwnerUri] = new QueryExecutionSettings { IsSqlCmdMode = true };
-
-            CapturedQueryInfo capturedQuery = await CaptureCreatedQueryAsync(queryService, CreateSqlCmdQueryParams(isSqlCmdMode: null));
-
-            StringAssert.Contains("SELECT 'SqlCmdValue'", capturedQuery.BatchTexts[0]);
-        }
-
-        [Test]
-        public async Task ExecuteRequestSqlCmdModeOverridesQueryExecutionSettings()
-        {
-            var queryService = GetPrimedServiceWithScriptFile(SqlCmdVariableQuery);
-            queryService.ActiveQueryExecutionSettings[Constants.OwnerUri] = new QueryExecutionSettings { IsSqlCmdMode = true };
-
-            CapturedQueryInfo capturedQuery = await CaptureCreatedQueryAsync(queryService, CreateSqlCmdQueryParams(isSqlCmdMode: false));
-
-            StringAssert.DoesNotContain("SELECT 'SqlCmdValue'", string.Join(Environment.NewLine, capturedQuery.BatchTexts));
-        }
-
-        [TestCase(null)]
+        [TestCase(true)]
         [TestCase(false)]
-        [TestCase(true)]
-        public async Task ExecuteRequestWithAutoSqlCmdModeEnablesSqlCmdModeForSqlCmdScript(bool? isSqlCmdMode)
+        public async Task ExecuteRequestWithoutSqlCmdModeUsesQueryExecutionSettings(bool settingsIsSqlCmdMode)
         {
             var queryService = GetPrimedServiceWithScriptFile(SqlCmdVariableQuery);
+            queryService.ActiveQueryExecutionSettings[Constants.OwnerUri] = new QueryExecutionSettings { IsSqlCmdMode = settingsIsSqlCmdMode };
 
-            CapturedQueryInfo capturedQuery = await CaptureCreatedQueryAsync(
-                queryService,
-                CreateSqlCmdQueryParams(isSqlCmdMode, SqlCmdMode.Auto));
+            CapturedQueryInfo capturedQuery = await CaptureCreatedQueryAsync(queryService, CreateSqlCmdQueryParams(sqlCmdMode: null));
 
-            Assert.That(capturedQuery.IsSqlCmdMode, Is.True);
-            StringAssert.Contains("SELECT 'SqlCmdValue'", capturedQuery.BatchTexts[0]);
+            Assert.That(capturedQuery.IsSqlCmdMode, Is.EqualTo(settingsIsSqlCmdMode));
         }
 
-        [TestCase(null)]
-        [TestCase(true)]
-        public async Task ExecuteRequestWithAutoSqlCmdModeKeepsRegularModeForPlainScript(bool? isSqlCmdMode)
-        {
-            const string plainQuery = "SELECT '$(TestVar)'";
-            var queryService = GetPrimedServiceWithScriptFile(plainQuery);
-            queryService.ActiveQueryExecutionSettings[Constants.OwnerUri] = new QueryExecutionSettings { IsSqlCmdMode = true };
-
-            CapturedQueryInfo capturedQuery = await CaptureCreatedQueryAsync(
-                queryService,
-                CreateSqlCmdQueryParams(isSqlCmdMode, SqlCmdMode.Auto));
-
-            Assert.That(capturedQuery.IsSqlCmdMode, Is.False);
-            Assert.That(capturedQuery.BatchTexts, Is.EqualTo(new[] { plainQuery }));
-        }
-
-        [TestCase(SqlCmdMode.On, false, false, true)]
-        [TestCase(SqlCmdMode.On, null, false, true)]
-        [TestCase(SqlCmdMode.Off, true, true, false)]
-        [TestCase(SqlCmdMode.Off, null, true, false)]
-        public async Task ExecuteRequestSqlCmdModeTakesPrecedenceOverLegacyFlagAndSettings(
+        [TestCase(SqlCmdMode.On, false, true)]
+        [TestCase(SqlCmdMode.Off, true, false)]
+        public async Task ExecuteRequestSqlCmdModeOverridesQueryExecutionSettings(
             SqlCmdMode sqlCmdMode,
-            bool? isSqlCmdMode,
             bool settingsIsSqlCmdMode,
             bool expectedIsSqlCmdMode)
         {
             var queryService = GetPrimedServiceWithScriptFile(SqlCmdVariableQuery);
             queryService.ActiveQueryExecutionSettings[Constants.OwnerUri] = new QueryExecutionSettings { IsSqlCmdMode = settingsIsSqlCmdMode };
 
-            CapturedQueryInfo capturedQuery = await CaptureCreatedQueryAsync(
-                queryService,
-                CreateSqlCmdQueryParams(isSqlCmdMode, sqlCmdMode));
+            CapturedQueryInfo capturedQuery = await CaptureCreatedQueryAsync(queryService, CreateSqlCmdQueryParams(sqlCmdMode));
 
             Assert.That(capturedQuery.IsSqlCmdMode, Is.EqualTo(expectedIsSqlCmdMode));
         }
 
         [Test]
-        public async Task ExecuteRequestWithoutSqlCmdModeDoesNotAutoDetect()
+        public async Task ExecuteRequestWithAutoSqlCmdModeEnablesSqlCmdModeForSqlCmdScript()
         {
             var queryService = GetPrimedServiceWithScriptFile(SqlCmdVariableQuery);
 
-            CapturedQueryInfo capturedQuery = await CaptureCreatedQueryAsync(queryService, CreateSqlCmdQueryParams(isSqlCmdMode: null));
+            CapturedQueryInfo capturedQuery = await CaptureCreatedQueryAsync(queryService, CreateSqlCmdQueryParams(SqlCmdMode.Auto));
+
+            Assert.That(capturedQuery.IsSqlCmdMode, Is.True);
+            StringAssert.Contains("SELECT 'SqlCmdValue'", capturedQuery.BatchTexts[0]);
+        }
+
+        [Test]
+        public async Task ExecuteRequestWithAutoSqlCmdModeKeepsRegularModeForPlainScript()
+        {
+            const string plainQuery = "SELECT '$(TestVar)'";
+            var queryService = GetPrimedServiceWithScriptFile(plainQuery);
+            queryService.ActiveQueryExecutionSettings[Constants.OwnerUri] = new QueryExecutionSettings { IsSqlCmdMode = true };
+
+            CapturedQueryInfo capturedQuery = await CaptureCreatedQueryAsync(queryService, CreateSqlCmdQueryParams(SqlCmdMode.Auto));
 
             Assert.That(capturedQuery.IsSqlCmdMode, Is.False);
+            Assert.That(capturedQuery.BatchTexts, Is.EqualTo(new[] { plainQuery }));
         }
 
         [Test]
@@ -261,7 +229,7 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.QueryExecution.Execution
             ExecuteRequestResult result = null;
             var requestContext = RequestContextMocks.Create<ExecuteRequestResult>(r => result = r);
 
-            await queryService.HandleExecuteRequest(CreateSqlCmdQueryParams(isSqlCmdMode: null, SqlCmdMode.Auto), requestContext.Object);
+            await queryService.HandleExecuteRequest(CreateSqlCmdQueryParams(SqlCmdMode.Auto), requestContext.Object);
             await queryService.WorkTask;
             await queryService.ActiveQueries[Constants.OwnerUri].ExecutionTask;
 
@@ -279,7 +247,6 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.QueryExecution.Execution
                 Microsoft.SqlTools.Hosting.Protocol.Constants.JsonSerializerSettings);
 
             Assert.That(executeParams.SqlCmdMode, Is.EqualTo(expectedSqlCmdMode));
-            Assert.That(executeParams.IsSqlCmdMode, Is.Null);
         }
 
         private static QueryExecutionService GetPrimedServiceWithScriptFile(string query)
@@ -287,13 +254,12 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.QueryExecution.Execution
             return Common.GetPrimedExecutionService(null, true, false, false, GetWorkspaceServiceWithScriptFile(query));
         }
 
-        private static ExecuteDocumentSelectionParams CreateSqlCmdQueryParams(bool? isSqlCmdMode, SqlCmdMode? sqlCmdMode = null)
+        private static ExecuteDocumentSelectionParams CreateSqlCmdQueryParams(SqlCmdMode? sqlCmdMode)
         {
             return new ExecuteDocumentSelectionParams
             {
                 OwnerUri = Constants.OwnerUri,
                 QuerySelection = Common.WholeDocument,
-                IsSqlCmdMode = isSqlCmdMode,
                 SqlCmdMode = sqlCmdMode
             };
         }

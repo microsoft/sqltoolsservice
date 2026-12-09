@@ -28,15 +28,8 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution.Contracts.ExecuteReques
         public bool GetFullColumnSchema { get; set; }
 
         /// <summary>
-        /// Legacy flag for whether to parse and execute the query in SQLCMD mode. Ignored when
-        /// <see cref="SqlCmdMode"/> is set. When both are omitted, the SQLCMD mode from the query
-        /// execution settings for the owner URI is used.
-        /// </summary>
-        public bool? IsSqlCmdMode { get; set; }
-
-        /// <summary>
-        /// How this execution decides whether to use SQLCMD mode. When set, takes precedence over
-        /// <see cref="IsSqlCmdMode"/> and the query execution settings.
+        /// How this execution decides whether to use SQLCMD mode. When omitted, the SQLCMD mode
+        /// from the query execution settings for the owner URI is used.
         /// </summary>
         public SqlCmdMode? SqlCmdMode { get; set; }
     }

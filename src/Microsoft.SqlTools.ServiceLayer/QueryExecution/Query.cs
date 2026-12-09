@@ -113,10 +113,8 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
         /// <param name="connection">The information of the connection to use to execute the query</param>
         /// <param name="settings">Settings for how to execute the query, from the user</param>
         /// <param name="outputFactory">Factory for creating output files</param>
-        /// <param name="isSqlCmdMode">Overrides <see cref="QueryExecutionSettings.IsSqlCmdMode"/> when specified</param>
         /// <param name="sqlCmdMode">
-        /// When specified, determines SQLCMD mode for this query, taking precedence over <paramref name="isSqlCmdMode"/>
-        /// and <see cref="QueryExecutionSettings.IsSqlCmdMode"/>
+        /// When specified, determines SQLCMD mode for this query instead of <see cref="QueryExecutionSettings.IsSqlCmdMode"/>
         /// </param>
         public Query(
             string queryText,
@@ -126,7 +124,6 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
             bool getFullColumnSchema = false,
             bool applyExecutionSettings = false,
             SelectionData executionSelection = null,
-            bool? isSqlCmdMode = null,
             SqlCmdMode? sqlCmdMode = null)
         {
             // Sanity check for input
@@ -143,7 +140,7 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
             // Process the query into batches 
             BatchParserWrapper parser = new BatchParserWrapper();
             ExecutionEngineConditions conditions = null;
-            IsSqlCmdMode = ResolveSqlCmdMode(queryText, settings, isSqlCmdMode, sqlCmdMode);
+            IsSqlCmdMode = ResolveSqlCmdMode(queryText, settings, sqlCmdMode);
             if (IsSqlCmdMode)
             {
                 conditions = new ExecutionEngineConditions() { IsSqlCmd = true };
@@ -181,13 +178,12 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
         }
 
         /// <summary>
-        /// Determines whether a query runs in SQLCMD mode. A requested <see cref="SqlCmdMode"/> takes precedence;
-        /// otherwise the legacy <paramref name="isSqlCmdMode"/> flag, then the settings, are used.
+        /// Determines whether a query runs in SQLCMD mode. A requested <see cref="SqlCmdMode"/> takes precedence
+        /// over the settings.
         /// </summary>
         internal static bool ResolveSqlCmdMode(
             string queryText,
             QueryExecutionSettings settings,
-            bool? isSqlCmdMode,
             SqlCmdMode? sqlCmdMode)
         {
             switch (sqlCmdMode)
@@ -199,7 +195,7 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
                 case SqlCmdMode.Auto:
                     return SqlCmdSyntaxDetector.ContainsSqlCmdSyntax(queryText);
                 default:
-                    return isSqlCmdMode ?? settings.IsSqlCmdMode;
+                    return settings.IsSqlCmdMode;
             }
         }
 
