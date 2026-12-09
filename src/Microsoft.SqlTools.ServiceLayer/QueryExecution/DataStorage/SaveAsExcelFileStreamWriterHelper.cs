@@ -794,6 +794,13 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution.DataStorage
                 xw.WriteStartDocument();
                 xw.WriteStartElement("workbook", "http://schemas.openxmlformats.org/spreadsheetml/2006/main");
                 xw.WriteAttributeString("xmlns", "r", null, "http://schemas.openxmlformats.org/officeDocument/2006/relationships");
+                // Without a workbook view, Excel 365 rejects inserting a sheet or copying cells with
+                // "That action won't work on multiple selections" until the file is re-saved.
+                xw.WriteStartElement("bookViews");
+                xw.WriteStartElement("workbookView");
+                xw.WriteAttributeString("activeTab", "0");
+                xw.WriteEndElement();   // <workbookView>
+                xw.WriteEndElement();   // <bookViews>
                 xw.WriteStartElement("sheets");
                 for (int i = 1; i <= sheetNames.Count; i++)
                 {
