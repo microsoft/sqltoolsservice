@@ -1533,8 +1533,7 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
                 executeParams.GetFullColumnSchema,
                 applyExecutionSettings,
                 queryExecutionInfo.ExecutionSelection,
-                executeParams.IsSqlCmdMode,
-                executeParams.AutoDetectSqlCmdMode == true);
+                executeParams.SqlCmdMode);
 
             if (!ActiveQueries.TryAdd(executeParams.OwnerUri, newQuery))
             {

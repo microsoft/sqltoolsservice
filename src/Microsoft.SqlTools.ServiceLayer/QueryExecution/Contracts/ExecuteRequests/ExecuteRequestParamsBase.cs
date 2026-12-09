@@ -28,16 +28,9 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution.Contracts.ExecuteReques
         public bool GetFullColumnSchema { get; set; }
 
         /// <summary>
-        /// Whether to parse and execute the query in SQLCMD mode. When omitted, the SQLCMD mode
+        /// How this execution decides whether to use SQLCMD mode. When omitted, the SQLCMD mode
         /// from the query execution settings for the owner URI is used.
         /// </summary>
-        public bool? IsSqlCmdMode { get; set; }
-
-        /// <summary>
-        /// Whether to inspect the text being executed for SQLCMD syntax and, if found, run this execution in
-        /// SQLCMD mode. Only applies when SQLCMD mode isn't already enabled by <see cref="IsSqlCmdMode"/> or the
-        /// query execution settings.
-        /// </summary>
-        public bool? AutoDetectSqlCmdMode { get; set; }
+        public SqlCmdMode? SqlCmdMode { get; set; }
     }
 }
