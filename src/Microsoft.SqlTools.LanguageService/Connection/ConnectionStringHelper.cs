@@ -352,6 +352,17 @@ namespace Microsoft.SqlTools.LanguageService.Connection
                 connectionBuilder.Pooling = false;
             }
 
+            // SqlClient can connect to the partner before opening the selected organization.
+            // Evaluate the effective options after applying both the raw string and profile overrides.
+            if (!string.IsNullOrEmpty(connectionBuilder.FailoverPartner))
+            {
+                var audiences = SqlTokenAudience.FromEnvironment();
+                if (audiences.GetDataverseHost(connectionBuilder.DataSource) != null ||
+                    audiences.GetDataverseHost(connectionBuilder.FailoverPartner) != null)
+                {
+                    throw new ArgumentException(SR.DataverseFailoverPartnerUnsupported);
+                }
+            }
             return connectionBuilder;
         }
 
