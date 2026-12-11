@@ -9,8 +9,16 @@ using System.Text.RegularExpressions;
 namespace Microsoft.SqlTools.LanguageService.Connection
 {
     /// <summary>Resolves a SQL login challenge against client-selected connection and cloud settings.</summary>
-    internal sealed partial class SqlTokenAudience
+    internal sealed class SqlTokenAudience
     {
+        private static readonly Regex TcpDataSource = new(
+            @"\A(?:tcp:)?(?<host>[a-z0-9-]+(?:\.[a-z0-9-]+)+)\.?(?:,\s*[0-9]{1,5})?\z",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        // Keep the built-in domains in sync with getSqlLoginResource in vscode-mssql.
+        private static readonly Regex DataverseDomain = new(
+            @"\A(?:crm[0-9]*\.dynamics\.com|crm\.microsoftdynamics\.(?:us|de)|crm\.appsplatform\.us|crm\.dynamics\.cn)\z");
+
         private readonly string sqlResource;
         private readonly string? dataverseSuffix;
 
@@ -51,14 +59,14 @@ namespace Microsoft.SqlTools.LanguageService.Connection
         internal string? GetDataverseHost(string? dataSource)
         {
             // Use the data source selected by the caller. The organization is part of the Dataverse audience.
-            var target = TcpDataSource().Match(dataSource?.Trim() ?? string.Empty);
+            var target = TcpDataSource.Match(dataSource?.Trim() ?? string.Empty);
             if (!target.Success)
             {
                 return null;
             }
             string host = target.Groups["host"].Value.ToLowerInvariant();
-            string domain = host[(host.IndexOf('.') + 1)..];
-            return DataverseDomain().IsMatch(domain) || string.Equals(domain, dataverseSuffix, StringComparison.OrdinalIgnoreCase)
+            string domain = host.Substring(host.IndexOf('.') + 1);
+            return DataverseDomain.IsMatch(domain) || string.Equals(domain, dataverseSuffix, StringComparison.OrdinalIgnoreCase)
                 ? host : null;
         }
 
@@ -66,23 +74,16 @@ namespace Microsoft.SqlTools.LanguageService.Connection
         {
             // Compare scheme/host without case, but preserve resource path case. Do not normalize the
             // server's input as a URL: user info, escaped characters and dot segments must not become aliases.
-            string candidate = requested.EndsWith('/') ? requested[..^1] : requested;
-            string target = expected.EndsWith('/') ? expected[..^1] : expected;
+            string candidate = requested.EndsWith("/", StringComparison.Ordinal) ? requested.Substring(0, requested.Length - 1) : requested;
+            string target = expected.EndsWith("/", StringComparison.Ordinal) ? expected.Substring(0, expected.Length - 1) : expected;
             int path = target.IndexOf('/', target.IndexOf("://", StringComparison.Ordinal) + 3);
             if (path < 0)
             {
                 return target.Equals(candidate, StringComparison.OrdinalIgnoreCase);
             }
             return candidate.Length == target.Length &&
-                candidate.AsSpan(0, path).Equals(target.AsSpan(0, path), StringComparison.OrdinalIgnoreCase) &&
-                candidate.AsSpan(path).SequenceEqual(target.AsSpan(path));
+                string.Compare(candidate, 0, target, 0, path, StringComparison.OrdinalIgnoreCase) == 0 &&
+                string.CompareOrdinal(candidate, path, target, path, target.Length - path) == 0;
         }
-
-        [GeneratedRegex(@"\A(?:tcp:)?(?<host>[a-z0-9-]+(?:\.[a-z0-9-]+)+)\.?(?:,\s*[0-9]{1,5})?\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-        private static partial Regex TcpDataSource();
-
-        // Keep the built-in domains in sync with getSqlLoginResource in vscode-mssql.
-        [GeneratedRegex(@"\A(?:crm[0-9]*\.dynamics\.com|crm\.microsoftdynamics\.(?:us|de)|crm\.appsplatform\.us|crm\.dynamics\.cn)\z")]
-        private static partial Regex DataverseDomain();
     }
 }

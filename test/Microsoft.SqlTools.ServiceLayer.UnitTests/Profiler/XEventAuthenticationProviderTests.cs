@@ -10,6 +10,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.Data.SqlClient;
 using Microsoft.SqlTools.Hosting.Protocol;
+using Microsoft.SqlTools.LanguageService.Connection.Contracts;
 using Microsoft.SqlTools.ServiceLayer.Connection;
 using Microsoft.SqlTools.ServiceLayer.Profiler;
 using Moq;
@@ -192,6 +193,30 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Profiler
             var parameters = CreateParameters("acct-1", "https://login.microsoftonline.com/tenant-1", server: "FIRST-SERVER");
             var result = await new XEventAuthenticationProvider().AcquireTokenAsync(parameters);
             Assert.That(result.AccessToken, Is.EqualTo("first"));
+        }
+
+        [Test]
+        public async Task XELiteRegistersTheConfiguredPrimaryWhenAFailoverPartnerIsPresent()
+        {
+            var info = new ConnectionInfo(null, "test://profiler", new ConnectionDetails
+            {
+                AuthenticationType = Microsoft.SqlTools.Utility.SqlConstants.AzureMFA,
+                AccountId = "acct-1",
+                TenantId = "tenant-1",
+            })
+            {
+                AzureTokenFetcher = _ => Task.FromResult(("sql-token", DateTimeOffset.MaxValue))
+            };
+            var builder = new SqlConnectionStringBuilder(ProfilerService.BuildXELiteConnectionString(
+                "Data Source=tcp:primary,1433;Failover Partner=partner;Initial Catalog=db", info));
+            Assert.That(builder.FailoverPartner, Is.EqualTo("partner"));
+            Assert.That(builder.DataSource, Is.EqualTo("tcp:primary,1433"));
+            var provider = new XEventAuthenticationProvider();
+            const string authority = "https://login.microsoftonline.com/tenant-1";
+            var approved = CreateParameters(builder.UserID, authority, server: builder.DataSource);
+            Assert.That((await provider.AcquireTokenAsync(approved)).AccessToken, Is.EqualTo("sql-token"));
+            var other = CreateParameters(builder.UserID, authority, server: builder.FailoverPartner);
+            Assert.ThrowsAsync<InvalidOperationException>(() => provider.AcquireTokenAsync(other));
         }
 
         [Test, NonParallelizable]

@@ -105,18 +105,11 @@ namespace Microsoft.SqlTools.ServiceLayer.Profiler
                     // reach here, the connection string was built with an accountId for which no
                     // fetcher was registered — indicating a programming error or an unexpected
                     // code path.
-                    string message = $"XEventAuthenticationProvider: no token fetcher registered for " +
-                        $"account '{accountId}' (tenant '{tenantId}'). This is a bug — the provider " +
-                        $"should only be invoked for accounts registered via {nameof(Register)}.";
+                    const string message = "XEventAuthenticationProvider: no token fetcher registered for the requested connection.";
                     Logger.Error(message);
                     throw new InvalidOperationException(message);
                 }
                 fetcher = fallback.Value;
-            }
-
-            if (fetcher == null)
-            {
-                throw new Exception($"Unable to acquire token fetcher for account '{accountId}' (tenant '{tenantId}')");
             }
 
             // The same account can profile multiple targets. Bind this request to XELite's own data source too.
