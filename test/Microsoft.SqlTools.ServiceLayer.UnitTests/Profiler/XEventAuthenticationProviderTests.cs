@@ -8,7 +8,10 @@
 using System;
 using System.Threading.Tasks;
 using Microsoft.Data.SqlClient;
+using Microsoft.SqlTools.Hosting.Protocol;
+using Microsoft.SqlTools.ServiceLayer.Connection;
 using Microsoft.SqlTools.ServiceLayer.Profiler;
+using Moq;
 using NUnit.Framework;
 
 namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Profiler
@@ -61,6 +64,7 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Profiler
             XEventAuthenticationProvider.Register(
                 accountId: "acct-1",
                 tenantId: "tenant-1",
+                dataSource: "test-server",
                 fetcher: _ => Task.FromResult((expectedToken, expectedExpiry)));
 
             var provider = new XEventAuthenticationProvider();
@@ -84,6 +88,7 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Profiler
             XEventAuthenticationProvider.Register(
                 accountId: "acct-1",
                 tenantId: "tenant-A",
+                dataSource: "test-server",
                 fetcher: _ => Task.FromResult(("tok-A", DateTimeOffset.UtcNow.AddHours(1))));
 
             var provider = new XEventAuthenticationProvider();
@@ -99,6 +104,7 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Profiler
             XEventAuthenticationProvider.Register(
                 accountId: "acct-1",
                 tenantId: "tenant-1",
+                dataSource: "test-server",
                 fetcher: _ => Task.FromResult(("tok-1", DateTimeOffset.UtcNow.AddHours(1))));
 
             var provider = new XEventAuthenticationProvider();
@@ -114,11 +120,13 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Profiler
             XEventAuthenticationProvider.Register(
                 accountId: "",
                 tenantId: "tenant-1",
+                dataSource: "test-server",
                 fetcher: _ => Task.FromResult(("tok", DateTimeOffset.UtcNow)));
 
             XEventAuthenticationProvider.Register(
                 accountId: "acct-1",
                 tenantId: "tenant-1",
+                dataSource: "test-server",
                 fetcher: null);
 
             var provider = new XEventAuthenticationProvider();
@@ -133,11 +141,13 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Profiler
             XEventAuthenticationProvider.Register(
                 accountId: "acct-1",
                 tenantId: "tenant-1",
+                dataSource: "test-server",
                 fetcher: _ => Task.FromResult(("old-token", DateTimeOffset.UtcNow.AddHours(1))));
 
             XEventAuthenticationProvider.Register(
                 accountId: "acct-1",
                 tenantId: "tenant-1",
+                dataSource: "test-server",
                 fetcher: _ => Task.FromResult(("new-token", DateTimeOffset.UtcNow.AddHours(2))));
 
             var provider = new XEventAuthenticationProvider();
@@ -147,7 +157,59 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Profiler
             Assert.That(result.AccessToken, Is.EqualTo("new-token"));
         }
 
-        private static SqlAuthenticationParameters CreateParameters(string userId, string authority)
+        [Test]
+        public void AuthenticationProvidersRejectUnexpectedResourceBeforeFetching()
+        {
+            var parameters = CreateParameters("acct-1", "https://login.microsoftonline.com/tenant-1", "https://other.crm.dynamics.com/");
+            XEventAuthenticationProvider.Register("acct-1", "tenant-1", "test-server", _ => throw new AssertionException("Unexpected token fetch"));
+            Assert.ThrowsAsync<InvalidOperationException>(() => new XEventAuthenticationProvider().AcquireTokenAsync(parameters));
+
+            var inner = new Mock<SqlAuthenticationProvider>(MockBehavior.Strict);
+            var provider = new SqlLoginAuthenticationProvider(inner.Object);
+            Assert.Throws<InvalidOperationException>(() => { _ = provider.AcquireTokenAsync(parameters); });
+            inner.VerifyNoOtherCalls();
+        }
+
+        [TestCase("https://database.windows.net/")]
+        [TestCase("https://database.windows.net/.default")]
+        [TestCase("https://database.windows.net//.default")]
+        public async Task InteractiveProviderPreservesApprovedSqlClientScopes(string resource)
+        {
+            var parameters = CreateParameters("acct-1", "https://login.microsoftonline.com/tenant-1", resource);
+            var inner = new Mock<SqlAuthenticationProvider>(MockBehavior.Strict);
+            inner.Setup(p => p.AcquireTokenAsync(parameters))
+                .ReturnsAsync(new SqlAuthenticationToken("sql-token", DateTimeOffset.UtcNow.AddHours(1)));
+            var result = await new SqlLoginAuthenticationProvider(inner.Object).AcquireTokenAsync(parameters);
+            Assert.That(result.AccessToken, Is.EqualTo("sql-token"));
+        }
+
+        [Test]
+        public async Task RegisterKeepsFetchersSeparateForTheSameAccountOnDifferentServers()
+        {
+            XEventAuthenticationProvider.Register("acct-1", "tenant-1", "first-server", _ => Task.FromResult(("first", DateTimeOffset.MaxValue)));
+            XEventAuthenticationProvider.Register("acct-1", "tenant-1", "other-server", _ => Task.FromResult(("other", DateTimeOffset.MaxValue)));
+            var parameters = CreateParameters("acct-1", "https://login.microsoftonline.com/tenant-1", server: "FIRST-SERVER");
+            var result = await new XEventAuthenticationProvider().AcquireTokenAsync(parameters);
+            Assert.That(result.AccessToken, Is.EqualTo("first"));
+        }
+
+        [Test, NonParallelizable]
+        public void StandaloneInitializationGuardsTheDriversInteractiveProvider()
+        {
+            var mode = SqlAuthenticationMethod.ActiveDirectoryInteractive;
+            var previous = SqlAuthenticationProvider.GetProvider(mode);
+            try
+            {
+                new ConnectionService().InitializeService(Mock.Of<IProtocolEndpoint>(), null);
+                Assert.That(SqlAuthenticationProvider.GetProvider(mode), Is.TypeOf<SqlLoginAuthenticationProvider>());
+            }
+            finally
+            {
+                SqlAuthenticationProvider.SetProvider(mode, previous);
+            }
+        }
+
+        private static SqlAuthenticationParameters CreateParameters(string userId, string authority, string resource = "https://database.windows.net/", string server = "test-server")
         {
             // The SqlAuthenticationParameters constructor is internal to Microsoft.Data.SqlClient,
             // so we construct one via reflection (matching SqlClient's own invocation pattern).
@@ -159,9 +221,9 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Profiler
             return (SqlAuthenticationParameters)ctor.Invoke(new object[]
             {
                 SqlAuthenticationMethod.ActiveDirectoryInteractive,
-                "test-server",
+                server,
                 "test-db",
-                "https://database.windows.net/",
+                resource,
                 authority ?? string.Empty,
                 userId ?? string.Empty,
                 string.Empty,

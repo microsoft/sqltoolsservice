@@ -426,7 +426,7 @@ namespace Microsoft.SqlTools.ServiceLayer.Profiler
         /// connection string to use <see cref="SqlAuthenticationMethod.ActiveDirectoryInteractive"/>
         /// with the connection's account id placed in <c>User ID</c>, and registers an
         /// <see cref="XEventAuthenticationProvider"/> token fetcher keyed on
-        /// <c>(accountId, tenantId)</c>.
+        /// <c>(accountId, tenantId, dataSource)</c>.
         /// </remarks>
         internal static string BuildXELiteConnectionString(SqlConnection sqlConnection, ConnectionInfo connInfo)
         {
@@ -442,6 +442,7 @@ namespace Microsoft.SqlTools.ServiceLayer.Profiler
             XEventAuthenticationProvider.Register(
                 connInfo.ConnectionDetails.AccountId,
                 connInfo.ConnectionDetails.TenantId,
+                sqlConnection.DataSource,
                 connInfo.AzureTokenFetcher);
 
             var builder = new SqlConnectionStringBuilder(connectionString)

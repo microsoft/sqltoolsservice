@@ -759,23 +759,23 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
         /// after the user clears its token cache) is used by the next connection or operation.
         /// </summary>
         private Func<string, Task<(string token, DateTimeOffset expiresOn)>>
-            CreateAzureTokenFetcher(string accountId, string tenantId)
+            CreateAzureTokenFetcher(string accountId, string tenantId, string dataSource)
         {
+            var audiences = SqlTokenAudience.FromEnvironment();
             return resource =>
             {
-                if (string.IsNullOrEmpty(resource))
+                if (string.IsNullOrWhiteSpace(accountId))
                 {
-                    throw new ArgumentException(
-                        "Cannot acquire an Azure access token without a target resource.",
-                        nameof(resource));
+                    throw new InvalidOperationException("A SQL MFA token request requires a client account ID.");
                 }
 
-                return RequestAzureTokenFromClientAsync(accountId, tenantId, resource);
+                string approved = audiences.Resolve(resource, dataSource, out string dataverseHost);
+                return RequestAzureTokenFromClientAsync(accountId, tenantId, approved, dataverseHost);
             };
         }
 
         private async Task<(string token, DateTimeOffset expiresOn)> RequestAzureTokenFromClientAsync(
-            string accountId, string tenantId, string resource)
+            string accountId, string tenantId, string resource, string dataverseHost)
         {
             var request = new RequestSecurityTokenParams
             {
@@ -783,6 +783,7 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
                 AccountId = accountId,
                 TenantId = tenantId,
                 Resource = resource,
+                DataverseHost = dataverseHost,
             };
 
             try
@@ -832,13 +833,13 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
         {
             return async (parameters, cancellationToken) =>
             {
-                if (connInfo != null && !string.IsNullOrEmpty(parameters.Resource))
+                var (token, expiresOn) = await tokenFetcher(parameters.Resource).ConfigureAwait(continueOnCapturedContext: false);
+                if (connInfo != null)
                 {
                     // Capture resource URI because SMO doesn't provide that info with its callback
                     connInfo.AzureResourceUri = parameters.Resource;
                 }
 
-                var (token, expiresOn) = await tokenFetcher(parameters.Resource).ConfigureAwait(continueOnCapturedContext: false);
                 return new SqlAuthenticationToken(token, expiresOn);
             };
         }
@@ -870,12 +871,13 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
                 {
                     // Use AccessTokenCallback so the driver requests tokens on-demand (initial
                     // connection and refresh upon token expiration) rather than holding a static token.
+                    connection = connectionInfo.Factory.CreateSqlConnection(connectionString, null, SqlRetryProviders.ServerlessDBRetryProvider());
                     var tokenFetcher = CreateAzureTokenFetcher(
                         connectionInfo.ConnectionDetails.AccountId,
-                        connectionInfo.ConnectionDetails.TenantId);
+                        connectionInfo.ConnectionDetails.TenantId,
+                        connection.DataSource);
 
                     connectionInfo.AzureTokenFetcher = tokenFetcher;
-                    connection = connectionInfo.Factory.CreateSqlConnection(connectionString, null, SqlRetryProviders.ServerlessDBRetryProvider());
                     ((ReliableSqlConnection)connection).AccessTokenCallback = ToSqlAccessTokenCallback(tokenFetcher, connectionInfo);
                 }
                 else // otherwise create a normal static connection
@@ -1290,6 +1292,17 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
         {
             this.ServiceHost = serviceHost;
 
+            // A direct client may select interactive authentication in a connection string with neither STS flag.
+            var method = SqlAuthenticationMethod.ActiveDirectoryInteractive;
+            SqlAuthenticationProvider provider = commandOptions?.EnableSqlAuthenticationProvider == true
+                ? new AuthenticationProvider(GetAuthenticator(commandOptions))
+                : SqlAuthenticationProvider.GetProvider(method);
+            if (provider != null && provider is not SqlLoginAuthenticationProvider &&
+                !SqlAuthenticationProvider.SetProvider(method, new SqlLoginAuthenticationProvider(provider)))
+            {
+                throw new InvalidOperationException("Could not register SQL token audience validation for interactive authentication.");
+            }
+
             if (commandOptions != null)
             {
                 ApplicationName = commandOptions.ApplicationName switch
@@ -1301,10 +1314,6 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
 
                 if (commandOptions.EnableSqlAuthenticationProvider)
                 {
-                    // Register SqlAuthenticationProvider with SqlConnection for Microsoft Entra Interactive (MFA) authentication.
-                    var provider = new AuthenticationProvider(GetAuthenticator(commandOptions));
-                    SqlAuthenticationProvider.SetProvider(SqlAuthenticationMethod.ActiveDirectoryInteractive, provider);
-
                     this.EnableSqlAuthenticationProvider = true;
                     Logger.Information("Registering implementation of SQL Authentication provider for 'Active Directory Interactive' authentication mode.");
                 }

@@ -26,6 +26,9 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection.Contracts
         /// </summary>
         public string Resource { get; set; }
 
+        /// <summary>The client-selected Dataverse host when the login requires an organization-specific token.</summary>
+        public string DataverseHost { get; set; }
+
         /// <summary>
         /// Gets or sets the scope array of the authentication request.
         /// </summary>

@@ -1,0 +1,84 @@
+//
+// Copyright (c) Microsoft. All rights reserved.
+// Licensed under the MIT license. See LICENSE file in the project root for full license information.
+//
+
+using System;
+using System.Text.RegularExpressions;
+
+namespace Microsoft.SqlTools.ServiceLayer.Connection
+{
+    /// <summary>Resolves a SQL login challenge against client-selected connection and cloud settings.</summary>
+    internal sealed partial class SqlTokenAudience
+    {
+        private readonly string sqlResource;
+        private readonly string? dataverseSuffix;
+
+        public SqlTokenAudience(string sqlResource, string? dataverseSuffix)
+        {
+            this.sqlResource = sqlResource;
+            this.dataverseSuffix = dataverseSuffix?.Trim('.');
+        }
+
+        public static SqlTokenAudience FromEnvironment() => new(
+            Environment.GetEnvironmentVariable("MSSQL_ENTRA_SQL_RESOURCE") ?? "https://database.windows.net/",
+            Environment.GetEnvironmentVariable("MSSQL_ENTRA_DATAVERSE_DNS_SUFFIX"));
+
+        public string Resolve(string requested, string? dataSource, out string? dataverseHost)
+        {
+            if (string.IsNullOrWhiteSpace(requested))
+            {
+                throw new ArgumentException("A SQL token request must specify an audience.", nameof(requested));
+            }
+
+            dataverseHost = GetDataverseHost(dataSource);
+            string expected = dataverseHost == null ? sqlResource : $"https://{dataverseHost}/";
+            if (Uri.TryCreate(expected, UriKind.Absolute, out var configured) &&
+                (configured.Scheme == Uri.UriSchemeHttps || configured.Scheme == "api") &&
+                configured.Host.Length > 0 && configured.UserInfo.Length == 0 &&
+                configured.Query.Length == 0 && configured.Fragment.Length == 0 &&
+                Matches(requested, expected))
+            {
+                return expected;
+            }
+
+            throw new InvalidOperationException("The requested token audience does not match the configured SQL resource or the selected Dataverse organization.");
+        }
+
+        private string? GetDataverseHost(string? dataSource)
+        {
+            // Use the data source selected by the caller. The organization is part of the Dataverse audience.
+            var target = TcpDataSource().Match(dataSource?.Trim() ?? string.Empty);
+            if (!target.Success)
+            {
+                return null;
+            }
+            string host = target.Groups["host"].Value.ToLowerInvariant();
+            string domain = host[(host.IndexOf('.') + 1)..];
+            return DataverseDomain().IsMatch(domain) || string.Equals(domain, dataverseSuffix, StringComparison.OrdinalIgnoreCase)
+                ? host : null;
+        }
+
+        private static bool Matches(string requested, string expected)
+        {
+            // Compare scheme/host without case, but preserve resource path case. Do not normalize the
+            // server's input as a URL: user info, escaped characters and dot segments must not become aliases.
+            string candidate = requested.EndsWith('/') ? requested[..^1] : requested;
+            string target = expected.EndsWith('/') ? expected[..^1] : expected;
+            int path = target.IndexOf('/', target.IndexOf("://", StringComparison.Ordinal) + 3);
+            if (path < 0)
+            {
+                return target.Equals(candidate, StringComparison.OrdinalIgnoreCase);
+            }
+            return candidate.Length == target.Length &&
+                candidate.AsSpan(0, path).Equals(target.AsSpan(0, path), StringComparison.OrdinalIgnoreCase) &&
+                candidate.AsSpan(path).SequenceEqual(target.AsSpan(path));
+        }
+
+        [GeneratedRegex(@"\A(?:tcp:)?(?<host>[a-z0-9-]+(?:\.[a-z0-9-]+)+)\.?(?:,\s*[0-9]{1,5})?\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+        private static partial Regex TcpDataSource();
+
+        [GeneratedRegex(@"\A(?:crm[0-9]*\.dynamics\.com|crm\.microsoftdynamics\.(?:us|de)|crm\.appsplatform\.us|crm\.dynamics\.cn)\z")]
+        private static partial Regex DataverseDomain();
+    }
+}

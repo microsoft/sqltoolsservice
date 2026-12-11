@@ -254,6 +254,63 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Connection
 
         private static readonly RequestType<string, string> GetTokenRequest = RequestType<string, string>.Create("test/getToken");
 
+        [TestCase("any-server", "https://management.azure.com/")]
+        [TestCase("any-server", "https://graph.microsoft.com/")]
+        [TestCase("any-server", "https://vault.azure.net/")]
+        [TestCase("any-server", "https://database.windows.net.example/")]
+        [TestCase("any-server", "https://database.windows.net/other")]
+        [TestCase("selected.crm4.dynamics.com,5558", "https://other.crm4.dynamics.com/")]
+        [TestCase("selected.crm4.dynamics.com,5558", "https://database.windows.net/")]
+        public async Task UnapprovedAudienceNeverReachesClient(string server, string resource)
+        {
+            var host = new Mock<IProtocolEndpoint>();
+            var details = AzureMfaDetails();
+            details.ServerName = server;
+            var fetch = await ConnectAndGetFetcher(host.Object, "test://audience", details);
+            Assert.Throws<InvalidOperationException>(() => fetch(resource));
+            host.Verify(h => h.SendRequest(SecurityTokenRequest.Type, It.IsAny<RequestSecurityTokenParams>(), true), Times.Never);
+        }
+
+        [Test]
+        public async Task DataverseUsesEffectiveDataSourceFromConnectionString()
+        {
+            var host = new Mock<IProtocolEndpoint>();
+            const string org = "example.crm4.dynamics.com";
+            var details = AzureMfaDetails();
+            details.ConnectionString = $"Data Source=tcp:{org},5558";
+            host.Setup(h => h.SendRequest(SecurityTokenRequest.Type, It.IsAny<RequestSecurityTokenParams>(), true))
+                .ReturnsAsync(new RequestSecurityTokenResponse { Token = "organization-token", ExpiresOn = FarFuture.ToUnixTimeSeconds() });
+
+            var fetch = await ConnectAndGetFetcher(host.Object, "test://dataverse", details);
+            var (token, _) = await fetch($"https://{org}");
+            Assert.That(token, Is.EqualTo("organization-token"));
+            host.Verify(h => h.SendRequest(SecurityTokenRequest.Type, It.Is<RequestSecurityTokenParams>(
+                p => p.Resource == $"https://{org}/" && p.DataverseHost == org), true), Times.Once);
+        }
+
+        [Test]
+        public async Task MissingMfaAccountCannotRequestAKeyVaultToken()
+        {
+            var host = new Mock<IProtocolEndpoint>();
+            var details = AzureMfaDetails();
+            details.AccountId = null;
+            var fetch = await ConnectAndGetFetcher(host.Object, "test://missing-account", details);
+            Assert.Throws<InvalidOperationException>(() => fetch("https://database.windows.net/"));
+            host.Verify(h => h.SendRequest(SecurityTokenRequest.Type, It.IsAny<RequestSecurityTokenParams>(), true), Times.Never);
+        }
+
+        [Test]
+        public void PrivateCloudUsesConfiguredAudienceAndDataverseDomain()
+        {
+            var policy = new SqlTokenAudience("https://identity.example/SQL/", ".crm.internal.example");
+            Assert.That(policy.Resolve("https://identity.example/SQL", "any-server", out _), Is.EqualTo("https://identity.example/SQL/"));
+            Assert.Throws<InvalidOperationException>(() => policy.Resolve("https://identity.example/sql/", "any-server", out _));
+            Assert.Throws<InvalidOperationException>(() => policy.Resolve("https://database.windows.net/", "any-server", out _));
+            Assert.That(policy.Resolve("https://one.crm.internal.example/", "tcp:ONE.crm.internal.example,5558", out var org),
+                Is.EqualTo("https://one.crm.internal.example/"));
+            Assert.That(org, Is.EqualTo("one.crm.internal.example"));
+        }
+
         [Test]
         public async Task ParallelHandlerGetsTokenThatClientSendsWhileHandlerWaits()
         {
