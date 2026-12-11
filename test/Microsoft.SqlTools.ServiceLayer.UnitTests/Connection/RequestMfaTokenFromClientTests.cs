@@ -14,6 +14,7 @@ using Microsoft.SqlServer.Management.Common;
 using Microsoft.SqlTools.Hosting.Protocol;
 using Microsoft.SqlTools.Hosting.Protocol.Contracts;
 using Microsoft.SqlTools.ServiceLayer.Connection;
+using Microsoft.SqlTools.LanguageService.Connection;
 using Microsoft.SqlTools.ServiceLayer.Connection.Contracts;
 using Microsoft.SqlTools.LanguageService.Connection.Contracts;
 using Microsoft.SqlTools.ServiceLayer.Connection.ReliableConnection;
@@ -202,6 +203,7 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Connection
 
             var fetcher = await ConnectAndGetFetcher(serviceHost.Object, "test://test-uri-1", AzureMfaDetails());
             var (first, _) = await fetcher(resource);
+            Assert.Throws<InvalidOperationException>(() => fetcher("https://other.example/"));
             var (second, _) = await fetcher(resource);
 
             Assert.Multiple(() =>
@@ -214,6 +216,8 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Connection
                     It.Is<RequestSecurityTokenParams>(p =>
                         p.Provider == "Azure" && p.AccountId == "account-id" && p.TenantId == "tenant-id" && p.Resource == resource),
                     true), Times.Exactly(2));
+                serviceHost.Verify(h => h.SendRequest(SecurityTokenRequest.Type,
+                    It.Is<RequestSecurityTokenParams>(p => p.Resource != resource), true), Times.Never);
             });
         }
 
@@ -309,6 +313,77 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Connection
             Assert.That(policy.Resolve("https://one.crm.internal.example/", "tcp:ONE.crm.internal.example,5558", out var org),
                 Is.EqualTo("https://one.crm.internal.example/"));
             Assert.That(org, Is.EqualTo("one.crm.internal.example"));
+        }
+
+        [TestCase("crm.dynamics.com")]
+        [TestCase("crm4.dynamics.com")]
+        [TestCase("crm.microsoftdynamics.us")]
+        [TestCase("crm.microsoftdynamics.de")]
+        [TestCase("crm.appsplatform.us")]
+        [TestCase("crm.dynamics.cn")]
+        public void DataverseAudienceMatchesOnlyTheSelectedOrganization(string domain)
+        {
+            var policy = new SqlTokenAudience("https://sql.example/", null);
+            string host = $"selected.{domain}";
+            Assert.That(policy.Resolve($"https://{host}", $"tcp:{host},5558", out _), Is.EqualTo($"https://{host}/"));
+            Assert.Throws<InvalidOperationException>(() => policy.Resolve($"https://other.{domain}/", host, out _));
+        }
+
+        [TestCase("other-sql", "other-partner", null, true)]
+        [TestCase("selected.crm.dynamics.com", null, null, true)]
+        [TestCase("selected.crm.dynamics.com", "other-partner", null, false)]
+        [TestCase("other-sql", "selected.crm.dynamics.com", null, false)]
+        [TestCase("selected.crm.dynamics.com", null, "other-partner", false)]
+        [TestCase("tcp:selected.crm4.dynamics.com,5558", "other-partner", "structured-partner", false)]
+        public void EffectiveDataverseConnectionRequiresASingleTarget(string primary, string rawPartner, string profilePartner, bool allowed)
+        {
+            var raw = new SqlConnectionStringBuilder { DataSource = primary, InitialCatalog = "db", Authentication = SqlAuthenticationMethod.ActiveDirectoryDefault };
+            if (rawPartner != null)
+            {
+                raw.FailoverPartner = rawPartner;
+            }
+            var details = new ConnectionDetails { ConnectionString = raw.ConnectionString, FailoverPartner = profilePartner };
+            if (allowed)
+            {
+                var builder = ConnectionService.CreateConnectionStringBuilder(details);
+                Assert.That(builder.DataSource, Is.EqualTo(primary));
+                Assert.That(builder.FailoverPartner, Is.EqualTo(rawPartner ?? string.Empty));
+            }
+            else
+            {
+                Assert.That(() => ConnectionService.BuildConnectionString(details), Throws.ArgumentException.With.Message.Contains("Failover Partner"));
+            }
+        }
+
+        [TestCase("http://identity.example/SQL/")]
+        [TestCase("https://user@identity.example/SQL/")]
+        [TestCase("https://identity.example:443/SQL/")]
+        [TestCase("https://identity.example/SQL/?q=1")]
+        [TestCase("https://identity.example/SQL/#fragment")]
+        [TestCase("https://identity.example/other/../SQL/")]
+        [TestCase("https://identity.example/SQL%2F")]
+        [TestCase("https://identity.example/SQL//")]
+        public void PrivateSqlResourceRequiresAnExactMatch(string resource)
+        {
+            var policy = new SqlTokenAudience("https://identity.example/SQL/", null);
+            Assert.Throws<InvalidOperationException>(() => policy.Resolve(resource, "server", out _));
+            Assert.That(policy.Resolve("HTTPS://IDENTITY.EXAMPLE/SQL", "server", out _), Is.EqualTo("https://identity.example/SQL/"));
+        }
+
+        [Test]
+        public void IncompleteCloudReportsWhichSettingIsRequired()
+        {
+            var policy = new SqlTokenAudience("unconfigured", null);
+            Assert.That(() => policy.Resolve("https://database.windows.net/", "server", out _),
+                Throws.InvalidOperationException.With.Message.Contains("MSSQL_ENTRA_SQL_RESOURCE"));
+        }
+
+        [Test]
+        public void PrivateApplicationUriUsesTheOperatorConfiguredResource()
+        {
+            var policy = new SqlTokenAudience("api://private-sql/SQL", null);
+            Assert.That(policy.Resolve("api://PRIVATE-SQL/SQL/", "server", out _), Is.EqualTo("api://private-sql/SQL"));
+            Assert.Throws<InvalidOperationException>(() => policy.Resolve("api://private-sql/sql", "server", out _));
         }
 
         [Test]

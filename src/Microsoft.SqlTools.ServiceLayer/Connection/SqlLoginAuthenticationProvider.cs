@@ -6,12 +6,40 @@
 using System;
 using System.Threading.Tasks;
 using Microsoft.Data.SqlClient;
+using Microsoft.SqlTools.LanguageService.Connection;
 
 namespace Microsoft.SqlTools.ServiceLayer.Connection
 {
-    /// <summary>Validates login audiences before handing a SQL connection to an interactive provider.</summary>
+    /// <summary>Validates the audience before an Entra provider acquires a SQL login token.</summary>
     internal sealed class SqlLoginAuthenticationProvider(SqlAuthenticationProvider inner) : SqlAuthenticationProvider
     {
+        internal static void Register(SqlAuthenticationProvider? interactiveProvider)
+        {
+            // Direct STS callers can select any of these methods in a raw connection string.
+            SqlAuthenticationMethod[] methods = [
+                SqlAuthenticationMethod.ActiveDirectoryInteractive,
+                SqlAuthenticationMethod.ActiveDirectoryDefault,
+                SqlAuthenticationMethod.ActiveDirectoryServicePrincipal,
+                SqlAuthenticationMethod.ActiveDirectoryIntegrated,
+                SqlAuthenticationMethod.ActiveDirectoryPassword,
+                SqlAuthenticationMethod.ActiveDirectoryDeviceCodeFlow,
+                SqlAuthenticationMethod.ActiveDirectoryManagedIdentity,
+                SqlAuthenticationMethod.ActiveDirectoryMSI,
+                SqlAuthenticationMethod.ActiveDirectoryWorkloadIdentity
+            ];
+            foreach (var method in methods)
+            {
+                var provider = method == SqlAuthenticationMethod.ActiveDirectoryInteractive && interactiveProvider != null
+                    ? interactiveProvider
+                    : GetProvider(method);
+                if (provider != null && provider is not SqlLoginAuthenticationProvider &&
+                    !SetProvider(method, new SqlLoginAuthenticationProvider(provider)))
+                {
+                    throw new InvalidOperationException($"Could not register SQL token audience validation for {method}.");
+                }
+            }
+        }
+
         public override bool IsSupported(SqlAuthenticationMethod method) => inner.IsSupported(method);
 
         public override void BeforeLoad(SqlAuthenticationMethod method) => inner.BeforeLoad(method);

@@ -6,6 +6,7 @@
 #nullable disable
 
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.Data.SqlClient;
 using Microsoft.SqlTools.Hosting.Protocol;
@@ -194,22 +195,45 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Profiler
         }
 
         [Test, NonParallelizable]
-        public void StandaloneInitializationGuardsTheDriversInteractiveProvider()
+        public async Task StandaloneInitializationValidatesBeforeInvokingEachEntraProvider()
         {
-            var mode = SqlAuthenticationMethod.ActiveDirectoryInteractive;
-            var previous = SqlAuthenticationProvider.GetProvider(mode);
+            var methods = Enum.GetValues<SqlAuthenticationMethod>().Distinct()
+                .Where(method => method is not (SqlAuthenticationMethod.NotSpecified or SqlAuthenticationMethod.SqlPassword));
+            var previous = methods.ToDictionary(method => method, SqlAuthenticationProvider.GetProvider);
+            var inner = new Mock<SqlAuthenticationProvider>();
+            inner.Setup(p => p.IsSupported(It.IsAny<SqlAuthenticationMethod>())).Returns(true);
+            inner.Setup(p => p.AcquireTokenAsync(It.IsAny<SqlAuthenticationParameters>()))
+                .ReturnsAsync(new SqlAuthenticationToken("sql-token", DateTimeOffset.UtcNow.AddHours(1)));
             try
             {
+                foreach (var method in previous.Keys)
+                {
+                    Assert.That(SqlAuthenticationProvider.SetProvider(method, inner.Object), Is.True);
+                }
                 new ConnectionService().InitializeService(Mock.Of<IProtocolEndpoint>(), null);
-                Assert.That(SqlAuthenticationProvider.GetProvider(mode), Is.TypeOf<SqlLoginAuthenticationProvider>());
+                foreach (var method in previous.Keys)
+                {
+                    var provider = SqlAuthenticationProvider.GetProvider(method);
+                    var rejected = CreateParameters("user", "https://login.microsoftonline.com/tenant", "https://other.example/", method: method);
+                    Assert.Throws<InvalidOperationException>(() => { _ = provider.AcquireTokenAsync(rejected); }, method.ToString());
+                    inner.Verify(p => p.AcquireTokenAsync(rejected), Times.Never);
+
+                    var approved = CreateParameters("user", "https://login.microsoftonline.com/tenant", method: method);
+                    Assert.That((await provider.AcquireTokenAsync(approved)).AccessToken, Is.EqualTo("sql-token"));
+                    inner.Verify(p => p.AcquireTokenAsync(approved), Times.Once);
+                }
             }
             finally
             {
-                SqlAuthenticationProvider.SetProvider(mode, previous);
+                foreach (var (method, provider) in previous)
+                {
+                    SqlAuthenticationProvider.SetProvider(method, provider);
+                }
             }
         }
 
-        private static SqlAuthenticationParameters CreateParameters(string userId, string authority, string resource = "https://database.windows.net/", string server = "test-server")
+        private static SqlAuthenticationParameters CreateParameters(string userId, string authority, string resource = "https://database.windows.net/", string server = "test-server",
+            SqlAuthenticationMethod method = SqlAuthenticationMethod.ActiveDirectoryInteractive)
         {
             // The SqlAuthenticationParameters constructor is internal to Microsoft.Data.SqlClient,
             // so we construct one via reflection (matching SqlClient's own invocation pattern).
@@ -220,7 +244,7 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Profiler
 
             return (SqlAuthenticationParameters)ctor.Invoke(new object[]
             {
-                SqlAuthenticationMethod.ActiveDirectoryInteractive,
+                method,
                 server,
                 "test-db",
                 resource,

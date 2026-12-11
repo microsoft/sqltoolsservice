@@ -20,6 +20,7 @@ using System.Threading.Tasks;
 using Microsoft.SqlTools.Hosting.Protocol;
 using Microsoft.SqlServer.Management.Common;
 using Microsoft.SqlTools.ServiceLayer.Connection.Contracts;
+using Microsoft.SqlTools.LanguageService.Connection;
 using Microsoft.SqlTools.LanguageService.Connection.Contracts;
 using Microsoft.SqlTools.ServiceLayer.Connection.ReliableConnection;
 using Microsoft.SqlTools.LanguageService.LanguageServices;
@@ -1292,16 +1293,9 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
         {
             this.ServiceHost = serviceHost;
 
-            // A direct client may select interactive authentication in a connection string with neither STS flag.
-            var method = SqlAuthenticationMethod.ActiveDirectoryInteractive;
-            SqlAuthenticationProvider provider = commandOptions?.EnableSqlAuthenticationProvider == true
+            SqlLoginAuthenticationProvider.Register(commandOptions?.EnableSqlAuthenticationProvider == true
                 ? new AuthenticationProvider(GetAuthenticator(commandOptions))
-                : SqlAuthenticationProvider.GetProvider(method);
-            if (provider != null && provider is not SqlLoginAuthenticationProvider &&
-                !SqlAuthenticationProvider.SetProvider(method, new SqlLoginAuthenticationProvider(provider)))
-            {
-                throw new InvalidOperationException("Could not register SQL token audience validation for interactive authentication.");
-            }
+                : null);
 
             if (commandOptions != null)
             {

@@ -6,7 +6,7 @@
 using System;
 using System.Text.RegularExpressions;
 
-namespace Microsoft.SqlTools.ServiceLayer.Connection
+namespace Microsoft.SqlTools.LanguageService.Connection
 {
     /// <summary>Resolves a SQL login challenge against client-selected connection and cloud settings.</summary>
     internal sealed partial class SqlTokenAudience
@@ -28,24 +28,27 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
         {
             if (string.IsNullOrWhiteSpace(requested))
             {
-                throw new ArgumentException("A SQL token request must specify an audience.", nameof(requested));
+                throw new ArgumentException(SR.SqlTokenAudienceMissing, nameof(requested));
             }
 
             dataverseHost = GetDataverseHost(dataSource);
             string expected = dataverseHost == null ? sqlResource : $"https://{dataverseHost}/";
-            if (Uri.TryCreate(expected, UriKind.Absolute, out var configured) &&
-                (configured.Scheme == Uri.UriSchemeHttps || configured.Scheme == "api") &&
-                configured.Host.Length > 0 && configured.UserInfo.Length == 0 &&
-                configured.Query.Length == 0 && configured.Fragment.Length == 0 &&
-                Matches(requested, expected))
+            if (!Uri.TryCreate(expected, UriKind.Absolute, out var configured) ||
+                (configured.Scheme != Uri.UriSchemeHttps && configured.Scheme != "api") ||
+                configured.Host.Length == 0 || configured.UserInfo.Length != 0 ||
+                configured.Query.Length != 0 || configured.Fragment.Length != 0)
             {
-                return expected;
+                throw new InvalidOperationException(SR.SqlTokenAudienceUnconfigured);
             }
 
-            throw new InvalidOperationException("The requested token audience does not match the configured SQL resource or the selected Dataverse organization.");
+            if (!Matches(requested, expected))
+            {
+                throw new InvalidOperationException(SR.SqlTokenAudienceMismatch);
+            }
+            return expected;
         }
 
-        private string? GetDataverseHost(string? dataSource)
+        internal string? GetDataverseHost(string? dataSource)
         {
             // Use the data source selected by the caller. The organization is part of the Dataverse audience.
             var target = TcpDataSource().Match(dataSource?.Trim() ?? string.Empty);
@@ -78,6 +81,7 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
         [GeneratedRegex(@"\A(?:tcp:)?(?<host>[a-z0-9-]+(?:\.[a-z0-9-]+)+)\.?(?:,\s*[0-9]{1,5})?\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
         private static partial Regex TcpDataSource();
 
+        // Keep the built-in domains in sync with getSqlLoginResource in vscode-mssql.
         [GeneratedRegex(@"\A(?:crm[0-9]*\.dynamics\.com|crm\.microsoftdynamics\.(?:us|de)|crm\.appsplatform\.us|crm\.dynamics\.cn)\z")]
         private static partial Regex DataverseDomain();
     }
