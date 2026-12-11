@@ -33,7 +33,6 @@
 	</ItemGroup>
 	<ItemGroup Condition="'$(TargetFramework)' == '$(SsmsDotNetVersion)'">
 		<PackageReference Update="Microsoft.Extensions.DependencyModel" VersionOverride="$(SsmsSystemNugetVersion)" />
-		<PackageReference Update="System.Text.Json" VersionOverride="$(SsmsSystemNugetVersion)" />
 	</ItemGroup>
 	<ItemGroup Condition="'$(TargetFramework)' != '$(SsmsDotNetVersion)'">
 		<InternalsVisibleTo Include="Microsoft.SqlTools.ServiceLayer.UnitTests" />
