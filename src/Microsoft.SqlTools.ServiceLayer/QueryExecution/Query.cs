@@ -19,6 +19,7 @@ using Microsoft.SqlTools.ServiceLayer.BatchParser.ExecutionEngineCode;
 using Microsoft.SqlTools.ServiceLayer.Connection;
 using Microsoft.SqlTools.ServiceLayer.Connection.ReliableConnection;
 using Microsoft.SqlTools.ServiceLayer.QueryExecution.Contracts;
+using Microsoft.SqlTools.ServiceLayer.QueryExecution.Contracts.ExecuteRequests;
 using Microsoft.SqlTools.ServiceLayer.QueryExecution.DataStorage;
 using Microsoft.SqlTools.ServiceLayer.SqlContext;
 using Microsoft.SqlTools.Utility;
@@ -112,7 +113,9 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
         /// <param name="connection">The information of the connection to use to execute the query</param>
         /// <param name="settings">Settings for how to execute the query, from the user</param>
         /// <param name="outputFactory">Factory for creating output files</param>
-        /// <param name="isSqlCmdMode">Overrides <see cref="QueryExecutionSettings.IsSqlCmdMode"/> when specified</param>
+        /// <param name="sqlCmdMode">
+        /// When specified, determines SQLCMD mode for this query instead of <see cref="QueryExecutionSettings.IsSqlCmdMode"/>
+        /// </param>
         public Query(
             string queryText,
             ConnectionInfo connection,
@@ -121,7 +124,7 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
             bool getFullColumnSchema = false,
             bool applyExecutionSettings = false,
             SelectionData executionSelection = null,
-            bool? isSqlCmdMode = null)
+            SqlCmdMode? sqlCmdMode = null)
         {
             // Sanity check for input
             Validate.IsNotNull(nameof(queryText), queryText);
@@ -137,7 +140,8 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
             // Process the query into batches 
             BatchParserWrapper parser = new BatchParserWrapper();
             ExecutionEngineConditions conditions = null;
-            if (isSqlCmdMode ?? settings.IsSqlCmdMode)
+            IsSqlCmdMode = ResolveSqlCmdMode(queryText, settings, sqlCmdMode);
+            if (IsSqlCmdMode)
             {
                 conditions = new ExecutionEngineConditions() { IsSqlCmd = true };
             }
@@ -171,6 +175,28 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
             }
 
             this.Settings = settings;
+        }
+
+        /// <summary>
+        /// Determines whether a query runs in SQLCMD mode. A requested <see cref="SqlCmdMode"/> takes precedence
+        /// over the settings.
+        /// </summary>
+        internal static bool ResolveSqlCmdMode(
+            string queryText,
+            QueryExecutionSettings settings,
+            SqlCmdMode? sqlCmdMode)
+        {
+            switch (sqlCmdMode)
+            {
+                case SqlCmdMode.On:
+                    return true;
+                case SqlCmdMode.Off:
+                    return false;
+                case SqlCmdMode.Auto:
+                    return SqlCmdSyntaxDetector.ContainsSqlCmdSyntax(queryText);
+                default:
+                    return settings.IsSqlCmdMode;
+            }
         }
 
         private static SelectionData TranslateBatchSelectionToDocument(
@@ -256,6 +282,11 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
         /// The batches underneath this query
         /// </summary>
         internal Batch[] Batches { get; }
+
+        /// <summary>
+        /// Whether this query was parsed and is executed in SQLCMD mode
+        /// </summary>
+        public bool IsSqlCmdMode { get; }
 
         /// <summary>
         /// The batches which should run after the user batches 
