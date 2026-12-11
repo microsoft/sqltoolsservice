@@ -93,8 +93,8 @@
     <PackageReference Update="System.Runtime.Caching" Version="10.0.5" />
     <PackageReference Update="System.Security.Permissions" Version="10.0.5" />
     <PackageReference Update="System.Text.Encoding.CodePages" Version="10.0.5" />
-    <PackageReference Update="System.Text.Encodings.Web" Version="10.0.5" />
-    <PackageReference Update="System.Text.Json" Version="10.0.5" />
+    <PackageReference Update="System.Text.Encodings.Web" Version="10.0.16" />
+    <PackageReference Update="System.Text.Json" Version="10.0.16" />
   </ItemGroup>
 
   <ItemGroup>
