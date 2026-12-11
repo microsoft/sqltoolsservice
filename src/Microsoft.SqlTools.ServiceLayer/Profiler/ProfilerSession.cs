@@ -158,9 +158,12 @@ namespace Microsoft.SqlTools.ServiceLayer.Profiler
     {
         /// <summary>
         /// Buffer that accumulates incoming events until they are retrieved via CurrentEvents.
-        /// Uses lock-free swap pattern for thread-safe access.
+        /// Guarded by bufferLock: OnNext runs on the XELite thread while CurrentEvents runs on the
+        /// monitor's processing task.
         /// </summary>
         private List<ProfilerEvent> writeBuffer = new List<ProfilerEvent>();
+
+        private readonly Lock bufferLock = new();
 
         /// <summary>
         /// Total count of events received since the observer was created (for diagnostics).
@@ -208,13 +211,18 @@ namespace Microsoft.SqlTools.ServiceLayer.Profiler
         /// <summary>
         /// Called for each profiler event received from the XELite stream.
         /// Adds the event to the write buffer and notifies the polling loop.
-        /// Note: XELite guarantees sequential event delivery on a single thread,
-        /// so no synchronization is needed for writeBuffer access in this method.
+        /// Note: XELite delivers events sequentially on a single thread, but CurrentEvents swaps
+        /// the buffer from another thread, so the add takes the same lock as the swap. Without it an
+        /// add can land in a buffer that was already handed out (the event is lost) or race the
+        /// reader's copy of it.
         /// </summary>
         /// <param name="value">The profiler event received from the stream</param>
         public void OnNext(ProfilerEvent value)
         {
-            writeBuffer.Add(value);
+            lock (bufferLock)
+            {
+                writeBuffer.Add(value);
+            }
             eventCount++;
             // Notify that a new event has arrived
             onEventReceived?.Invoke();
@@ -233,20 +241,32 @@ namespace Microsoft.SqlTools.ServiceLayer.Profiler
         /// <summary>
         /// Indicates whether there are pending events in the buffer that haven't been retrieved yet.
         /// </summary>
-        public bool HasPendingEvents => writeBuffer.Count > 0;
+        public bool HasPendingEvents
+        {
+            get
+            {
+                lock (bufferLock)
+                {
+                    return writeBuffer.Count > 0;
+                }
+            }
+        }
 
         /// <summary>
-        /// Retrieves and clears all buffered events using a lock-free swap pattern.
-        /// A new empty buffer is swapped in atomically, and the old buffer's contents are returned.
-        /// This allows concurrent writes (OnNext) and reads (CurrentEvents) without blocking.
+        /// Retrieves and clears all buffered events.
+        /// A new empty buffer is swapped in under the lock, and the old buffer, which no writer can
+        /// reach any more, is returned.
         /// </summary>
         public IEnumerable<ProfilerEvent> CurrentEvents
         {
             get
             {
-                var newBuffer = new List<ProfilerEvent>();
-                var oldBuffer = Interlocked.Exchange(ref writeBuffer, newBuffer);
-                return oldBuffer;
+                lock (bufferLock)
+                {
+                    var oldBuffer = writeBuffer;
+                    writeBuffer = new List<ProfilerEvent>();
+                    return oldBuffer;
+                }
             }
         }
     }

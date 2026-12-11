@@ -87,19 +87,30 @@ namespace Microsoft.SqlTools.ServiceLayer.Profiler
                 if (!this.allViewers.TryGetValue(viewerId, out viewer))
                 {
                     viewer = new Viewer(viewerId, true, session.Id);
-                    allViewers.Add(viewerId, viewer);
                 }
                 else
                 {
+                    // A viewer that moves to another XEvent session stops receiving the old session's events
+                    if (!viewer.xeSessionId.Equals(session.Id)
+                        && this.sessionViewers.TryGetValue(viewer.xeSessionId, out List<string> previousViewers))
+                    {
+                        previousViewers.RemoveAll(id => id == viewerId);
+                    }
                     viewer.active = true;
                     viewer.xeSessionId = session.Id;
                 }
+                // Viewer is a struct, so store the updated copy
+                allViewers[viewerId] = viewer;
 
-                // add viewer to XEvent session viewers
+                // add viewer to XEvent session viewers once: creating a session and then starting it
+                // both register the same viewer, and a second entry would send it every event twice
                 List<string> viewers;
                 if (this.sessionViewers.TryGetValue(session.Id, out viewers))
                 {
-                    viewers.Add(viewerId);
+                    if (!viewers.Contains(viewerId))
+                    {
+                        viewers.Add(viewerId);
+                    }
                 }
                 else
                 {
@@ -206,6 +217,7 @@ namespace Microsoft.SqlTools.ServiceLayer.Profiler
             {
                 Task.Run(() =>
                 {
+                    bool processing = true;
                     try
                     {
                         int totalEventsSent = 0;
@@ -261,15 +273,28 @@ namespace Microsoft.SqlTools.ServiceLayer.Profiler
                                 }
                                 else
                                 {
-                                    // No events and not completed - exit and wait for callback
-                                    break;
+                                    // No events and not completed - exit and wait for callback.
+                                    // An event that arrived after the empty read found this loop still
+                                    // running, so its callback could not start another one. Check again
+                                    // after leaving processing mode, or that event waits for the next one.
+                                    session.ExitProcessing();
+                                    processing = false;
+                                    if ((session.HasPendingEvents || session.Completed) && session.TryEnterProcessing())
+                                    {
+                                        processing = true;
+                                        continue;
+                                    }
+                                    return;
                                 }
                             }
                         }
                     }
                     finally
                     {
-                        session.ExitProcessing();
+                        if (processing)
+                        {
+                            session.ExitProcessing();
+                        }
                     }
                 });
             }
