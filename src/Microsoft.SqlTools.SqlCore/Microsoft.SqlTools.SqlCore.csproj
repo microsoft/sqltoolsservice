@@ -55,6 +55,5 @@
 	</ItemGroup>
 	<ItemGroup Condition="'$(TargetFramework)' == '$(SsmsDotNetVersion)'">
 		<PackageReference Update="System.IO.Packaging" VersionOverride="$(SsmsSystemNugetVersion)" />
-		<PackageReference Update="System.Text.Json" VersionOverride="$(SsmsSystemNugetVersion)" />
 	</ItemGroup>
 </Project>
