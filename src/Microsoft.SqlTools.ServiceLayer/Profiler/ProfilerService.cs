@@ -358,7 +358,7 @@ namespace Microsoft.SqlTools.ServiceLayer.Profiler
             }
 
             // Build connection string for XELite
-            var connectionString = BuildXELiteConnectionString(sqlConnection, connInfo);
+            var connectionString = BuildXELiteConnectionString(sqlConnection.ConnectionString, connInfo);
 
             // Create the live streaming session using XELite
             var liveSession = new LiveStreamXEventSession(
@@ -399,7 +399,7 @@ namespace Microsoft.SqlTools.ServiceLayer.Profiler
             }
 
             // Build connection string for XELite
-            var connectionString = BuildXELiteConnectionString(sqlConnection, connInfo);
+            var connectionString = BuildXELiteConnectionString(sqlConnection.ConnectionString, connInfo);
 
             // Create the live streaming session using XELite
             var liveSession = new LiveStreamXEventSession(
@@ -426,12 +426,10 @@ namespace Microsoft.SqlTools.ServiceLayer.Profiler
         /// connection string to use <see cref="SqlAuthenticationMethod.ActiveDirectoryInteractive"/>
         /// with the connection's account id placed in <c>User ID</c>, and registers an
         /// <see cref="XEventAuthenticationProvider"/> token fetcher keyed on
-        /// <c>(accountId, tenantId)</c>.
+        /// <c>(accountId, tenantId, dataSource)</c>.
         /// </remarks>
-        internal static string BuildXELiteConnectionString(SqlConnection sqlConnection, ConnectionInfo connInfo)
+        internal static string BuildXELiteConnectionString(string connectionString, ConnectionInfo connInfo)
         {
-            var connectionString = sqlConnection.ConnectionString;
-
             if (connInfo?.AzureTokenFetcher == null
                 || connInfo.ConnectionDetails?.AuthenticationType != Microsoft.SqlTools.Utility.SqlConstants.AzureMFA
                 || string.IsNullOrEmpty(connInfo.ConnectionDetails.AccountId))
@@ -439,16 +437,19 @@ namespace Microsoft.SqlTools.ServiceLayer.Profiler
                 return connectionString;
             }
 
-            XEventAuthenticationProvider.Register(
-                connInfo.ConnectionDetails.AccountId,
-                connInfo.ConnectionDetails.TenantId,
-                connInfo.AzureTokenFetcher);
-
             var builder = new SqlConnectionStringBuilder(connectionString)
             {
                 Authentication = SqlAuthenticationMethod.ActiveDirectoryInteractive,
                 UserID = connInfo.ConnectionDetails.AccountId,
             };
+
+            // The open connection may report a failover partner. XELite opens a new connection
+            // and SqlClient supplies the data source from its connection string to the provider.
+            XEventAuthenticationProvider.Register(
+                connInfo.ConnectionDetails.AccountId,
+                connInfo.ConnectionDetails.TenantId,
+                builder.DataSource,
+                connInfo.AzureTokenFetcher);
 
             return builder.ConnectionString;
         }

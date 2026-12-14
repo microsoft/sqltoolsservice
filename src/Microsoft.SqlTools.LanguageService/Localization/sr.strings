@@ -59,6 +59,11 @@ ConnectionServiceConnStringInvalidAttestationProtocolNoneWithUrl = The Attestati
 
 ConnectionServiceConnStringInvalidIntent(string intent) = Invalid value '{0}' for ApplicationIntent. Valid values are 'ReadWrite' and 'ReadOnly'.
 
+DataverseFailoverPartnerUnsupported = A Dataverse connection must target a single organization. Remove Failover Partner from the connection settings.
+SqlTokenAudienceMissing = A SQL token request must specify an audience.
+SqlTokenAudienceMismatch = The requested token audience does not match the configured SQL resource or the selected Dataverse organization.
+SqlTokenAudienceUnconfigured = Configure a valid SQL resource for the selected cloud. In VS Code, check mssql.customEnvironment.sqlEndpoint. For standalone SQL Tools Service, check MSSQL_ENTRA_SQL_RESOURCE.
+
 ############################################################################
 # Scripting - Peek Definition
 

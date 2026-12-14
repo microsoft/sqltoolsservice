@@ -13,6 +13,22 @@ The SQL Tools Service is an application that provides core functionality for var
 
 Please see the SQL Tools Service API documentation at https://microsoft.github.io/sqltoolssdk/.
 
+### Microsoft Entra MFA token audiences
+
+For client-brokered MFA and driver-managed Entra authentication, including Default,
+service principal and methods selected in a connection string, the default SQL token audience is
+`https://database.windows.net/`. Set `MSSQL_ENTRA_SQL_RESOURCE` in the service process
+environment to the SQL resource URI for a sovereign or private cloud. VS Code supplies
+this value from its selected cloud.
+
+For Dataverse, the service expects the HTTPS origin of the organization named in
+the connection's data source. Remove any explicit Failover Partner when connecting
+to Dataverse so that the organization token stays bound to a single target.
+For a private Dataverse deployment, set
+`MSSQL_ENTRA_DATAVERSE_DNS_SUFFIX` to its organization DNS suffix. For example,
+`crm.internal.example` permits a connection to `team.crm.internal.example,5558`
+to request `https://team.crm.internal.example/`.
+
 # Setup, Building and Testing the codebase
 
 Please see the SQL Tools Service wiki documentation at https://github.com/Microsoft/sqltoolsservice/wiki

@@ -13,6 +13,26 @@
         <target state="new">Replacement of an empty string by an empty string.</target>
         <note></note>
       </trans-unit>
+      <trans-unit id="DataverseFailoverPartnerUnsupported">
+        <source>A Dataverse connection must target a single organization. Remove Failover Partner from the connection settings.</source>
+        <target state="new">A Dataverse connection must target a single organization. Remove Failover Partner from the connection settings.</target>
+        <note></note>
+      </trans-unit>
+      <trans-unit id="SqlTokenAudienceMissing">
+        <source>A SQL token request must specify an audience.</source>
+        <target state="new">A SQL token request must specify an audience.</target>
+        <note></note>
+      </trans-unit>
+      <trans-unit id="SqlTokenAudienceMismatch">
+        <source>The requested token audience does not match the configured SQL resource or the selected Dataverse organization.</source>
+        <target state="new">The requested token audience does not match the configured SQL resource or the selected Dataverse organization.</target>
+        <note></note>
+      </trans-unit>
+      <trans-unit id="SqlTokenAudienceUnconfigured">
+        <source>Configure a valid SQL resource for the selected cloud. In VS Code, check mssql.customEnvironment.sqlEndpoint. For standalone SQL Tools Service, check MSSQL_ENTRA_SQL_RESOURCE.</source>
+        <target state="new">Configure a valid SQL resource for the selected cloud. In VS Code, check mssql.customEnvironment.sqlEndpoint. For standalone SQL Tools Service, check MSSQL_ENTRA_SQL_RESOURCE.</target>
+        <note></note>
+      </trans-unit>
       <trans-unit id="StarExpansionLabel">
         <source>Expand {0}</source>
         <target state="new">Expand {0}</target>
