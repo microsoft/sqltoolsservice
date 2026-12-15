@@ -6,6 +6,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Composition;
 using System.Composition.Convention;
 using System.Composition.Hosting;
 using System.IO;
@@ -26,11 +27,20 @@ namespace Microsoft.SqlTools.Extensibility
             "microsoft.sqltools.languageservice.dll"
         };
 
-        private Func<ConventionBuilder, ContainerConfiguration> config;
+        /// <summary>
+        /// Builds the container configuration for one contract type. The contract type lets
+        /// assembly-based providers hand MEF only the types that can export that contract.
+        /// </summary>
+        private Func<ConventionBuilder, Type, ContainerConfiguration> config;
 
         public ExtensionServiceProvider(Func<ConventionBuilder, ContainerConfiguration> config)
         {
             Validate.IsNotNull(nameof(config), config);
+            this.config = (conventions, contractType) => config(conventions);
+        }
+
+        private ExtensionServiceProvider(Func<ConventionBuilder, Type, ContainerConfiguration> config)
+        {
             this.config = config;
         }
 
@@ -88,7 +98,15 @@ namespace Microsoft.SqlTools.Extensibility
         public static ExtensionServiceProvider Create(IEnumerable<Assembly> assemblies)
         {
             Validate.IsNotNull(nameof(assemblies), assemblies);
-            return new ExtensionServiceProvider(conventions => new ContainerConfiguration().WithAssemblies(assemblies, conventions));
+            var candidates = new ExportCandidateTypes(assemblies);
+            return new ExtensionServiceProvider((conventions, contractType) =>
+                new ContainerConfiguration().WithParts(candidates.GetPartTypes(contractType), conventions));
+        }
+
+        private ExtensionStore CreateStore(Type contractType)
+        {
+            var currentConfig = config;
+            return new ExtensionStore(contractType, conventions => currentConfig(conventions, contractType));
         }
 
         public static ExtensionServiceProvider Create(IEnumerable<Type> types)
@@ -107,7 +125,7 @@ namespace Microsoft.SqlTools.Extensibility
         {
             if (!services.ContainsKey(typeof(T)))
             {
-                ExtensionStore store = new ExtensionStore(typeof(T), config);
+                ExtensionStore store = CreateStore(typeof(T));
                 base.Register<T>(store.GetExports<T>);
             }
         }
@@ -120,14 +138,15 @@ namespace Microsoft.SqlTools.Extensibility
         {
             Validate.IsNotNull(nameof(assemblies), assemblies);
             var previousConfig = config;
-            this.config = conventions =>
+            var candidates = new ExportCandidateTypes(assemblies);
+            this.config = (conventions, contractType) =>
             {
                 // Chain in the existing configuration function's result, then include additional
                 // assemblies
-                ContainerConfiguration containerConfig = previousConfig(conventions);
-                return containerConfig.WithAssemblies(assemblies, conventions);
+                ContainerConfiguration containerConfig = previousConfig(conventions, contractType);
+                return containerConfig.WithParts(candidates.GetPartTypes(contractType), conventions);
             };
-            ExtensionStore store = new ExtensionStore(typeof(T), config);
+            ExtensionStore store = CreateStore(typeof(T));
 
             // If the service type is already registered, replace the existing registration with the new one
             if (this.services.ContainsKey(typeof(T)))
@@ -200,6 +219,44 @@ namespace Microsoft.SqlTools.Extensibility
             return assemblies;
         }
 
+    }
+
+    /// <summary>
+    /// The types of a set of assemblies that MEF could use as parts for a contract.
+    /// </summary>
+    /// <remarks>
+    /// Each <see cref="ExtensionStore"/> builds its own container for one contract type, and the only
+    /// convention it adds exports types derived from that contract. Handing MEF whole assemblies makes
+    /// it run its convention and attribute discovery over every type in them (thousands) to find a
+    /// handful of parts, which was one of the largest costs of starting the service host. In such a
+    /// container the only exports are that convention's and those declared with [Export] attributes,
+    /// so the types that can matter are the ones assignable to the contract and the ones with an
+    /// export attribute (which another part might import). The assemblies' types are listed once and
+    /// reused for every contract.
+    /// </remarks>
+    internal sealed class ExportCandidateTypes
+    {
+        private readonly Lazy<IReadOnlyList<Type>> types;
+        private readonly Lazy<IReadOnlyList<Type>> attributedExports;
+
+        public ExportCandidateTypes(IEnumerable<Assembly> assemblies)
+        {
+            List<Assembly> assemblyList = assemblies.ToList();
+            types = new Lazy<IReadOnlyList<Type>>(
+                () => assemblyList.SelectMany(assembly => assembly.DefinedTypes).Select(typeInfo => typeInfo.AsType()).ToList());
+            attributedExports = new Lazy<IReadOnlyList<Type>>(
+                () => types.Value.Where(type => type.IsDefined(typeof(ExportAttribute), inherit: false)).ToList());
+        }
+
+        /// <summary>
+        /// Returns the types that could take part in a container for <paramref name="contractType"/>:
+        /// the contract type, the types assignable to it and the types with an export attribute.
+        /// MEF's convention and attribute rules still decide which of them are parts.
+        /// </summary>
+        public IEnumerable<Type> GetPartTypes(Type contractType)
+        {
+            return types.Value.Where(contractType.IsAssignableFrom).Union(attributedExports.Value).ToList();
+        }
     }
 
     /// <summary>

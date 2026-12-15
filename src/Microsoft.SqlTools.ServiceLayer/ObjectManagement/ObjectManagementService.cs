@@ -28,20 +28,29 @@ namespace Microsoft.SqlTools.ServiceLayer.ObjectManagement
         public static ObjectManagementService Instance => objectManagementServiceInstance.Value;
         public static ConnectionService connectionService;
         private IProtocolEndpoint serviceHost;
-        private List<IObjectTypeHandler> objectTypeHandlers = new List<IObjectTypeHandler>();
+        // The handlers load SMO and their object types when they are created, so they are created on
+        // the first object management request rather than while the service host starts.
+        private readonly Lazy<List<IObjectTypeHandler>> objectTypeHandlers = new Lazy<List<IObjectTypeHandler>>(CreateObjectTypeHandlers);
         private ConcurrentDictionary<string, SqlObjectViewContext> contextMap = new ConcurrentDictionary<string, SqlObjectViewContext>();
 
         public ObjectManagementService()
         {
-            this.objectTypeHandlers.Add(new CommonObjectTypeHandler(ConnectionService.Instance));
-            this.objectTypeHandlers.Add(new LoginHandler(ConnectionService.Instance));
-            this.objectTypeHandlers.Add(new UserHandler(ConnectionService.Instance));
-            this.objectTypeHandlers.Add(new CredentialHandler(ConnectionService.Instance));
-            this.objectTypeHandlers.Add(new AppRoleHandler(ConnectionService.Instance));
-            this.objectTypeHandlers.Add(new DatabaseRoleHandler(ConnectionService.Instance));
-            this.objectTypeHandlers.Add(new ServerRoleHandler(ConnectionService.Instance));
-            this.objectTypeHandlers.Add(new DatabaseHandler(ConnectionService.Instance));
-            this.objectTypeHandlers.Add(new ServerHandler(ConnectionService.Instance));
+        }
+
+        private static List<IObjectTypeHandler> CreateObjectTypeHandlers()
+        {
+            return new List<IObjectTypeHandler>
+            {
+                new CommonObjectTypeHandler(ConnectionService.Instance),
+                new LoginHandler(ConnectionService.Instance),
+                new UserHandler(ConnectionService.Instance),
+                new CredentialHandler(ConnectionService.Instance),
+                new AppRoleHandler(ConnectionService.Instance),
+                new DatabaseRoleHandler(ConnectionService.Instance),
+                new ServerRoleHandler(ConnectionService.Instance),
+                new DatabaseHandler(ConnectionService.Instance),
+                new ServerHandler(ConnectionService.Instance),
+            };
         }
 
         /// <summary>
@@ -342,7 +351,7 @@ namespace Microsoft.SqlTools.ServiceLayer.ObjectManagement
 
         private IObjectTypeHandler GetObjectTypeHandler(SqlObjectType objectType)
         {
-            foreach (var handler in objectTypeHandlers)
+            foreach (var handler in objectTypeHandlers.Value)
             {
                 if (handler.CanHandleType(objectType))
                 {

@@ -68,9 +68,16 @@ namespace Microsoft.SqlTools.ServiceLayer.SqlAssessment
         #region Properties
 
         /// <summary>
+        /// Created on first use: building an <see cref="Engine"/> loads the default assessment
+        /// ruleset, which is the slowest part of starting the service host and is only needed
+        /// once someone runs an assessment.
+        /// </summary>
+        private readonly Lazy<Engine> engine = new Lazy<Engine>(() => new Engine());
+
+        /// <summary>
         /// Gets the <see cref="Engine"/> used to run assessment operations.
         /// </summary>
-        internal Engine Engine { get; } = new Engine();
+        internal Engine Engine => engine.Value;
 
         /// <summary>
         /// Gets the instance of the connection service,
