@@ -10,11 +10,47 @@
     <Disp Icon="Expand" Expand="true" Disp="true" LocTbl="false" />
     <Item ItemId=";Xliff Resources" ItemType="0" PsrId="308" Leaf="false">
       <Disp Icon="Str" Disp="true" LocTbl="false" />
+      <Item ItemId=";DataverseFailoverPartnerUnsupported" ItemType="0" PsrId="308" Leaf="true">
+        <Str Cat="Text">
+          <Val><![CDATA[A Dataverse connection must target a single organization. Remove Failover Partner from the connection settings.]]></Val>
+          <Tgt Cat="Text" Stat="Loc" Orig="New">
+            <Val><![CDATA[Eine Dataverse-Verbindung muss auf eine einzelne Organisation abzielen. Entfernen Sie den Failoverpartner aus den Verbindungseinstellungen.]]></Val>
+          </Tgt>
+        </Str>
+        <Disp Icon="Str" />
+      </Item>
       <Item ItemId=";ErrorEmptyStringReplacement" ItemType="0" PsrId="308" Leaf="true">
         <Str Cat="Text">
           <Val><![CDATA[Replacement of an empty string by an empty string.]]></Val>
           <Tgt Cat="Text" Stat="Loc" Orig="New">
             <Val><![CDATA[Ersetzung einer leeren Zeichenfolge durch eine leere Zeichenfolge.]]></Val>
+          </Tgt>
+        </Str>
+        <Disp Icon="Str" />
+      </Item>
+      <Item ItemId=";SqlTokenAudienceMismatch" ItemType="0" PsrId="308" Leaf="true">
+        <Str Cat="Text">
+          <Val><![CDATA[The requested token audience does not match the configured SQL resource or the selected Dataverse organization.]]></Val>
+          <Tgt Cat="Text" Stat="Loc" Orig="New">
+            <Val><![CDATA[Die Zielgruppe des angeforderten Tokens stimmt nicht mit der konfigurierten SQL-Ressource oder der ausgewählten Dataverse-Organisation überein.]]></Val>
+          </Tgt>
+        </Str>
+        <Disp Icon="Str" />
+      </Item>
+      <Item ItemId=";SqlTokenAudienceMissing" ItemType="0" PsrId="308" Leaf="true">
+        <Str Cat="Text">
+          <Val><![CDATA[A SQL token request must specify an audience.]]></Val>
+          <Tgt Cat="Text" Stat="Loc" Orig="New">
+            <Val><![CDATA[Eine SQL-Tokenanforderung muss eine Zielgruppe angeben.]]></Val>
+          </Tgt>
+        </Str>
+        <Disp Icon="Str" />
+      </Item>
+      <Item ItemId=";SqlTokenAudienceUnconfigured" ItemType="0" PsrId="308" Leaf="true">
+        <Str Cat="Text">
+          <Val><![CDATA[Configure a valid SQL resource for the selected cloud. In VS Code, check mssql.customEnvironment.sqlEndpoint. For standalone SQL Tools Service, check MSSQL_ENTRA_SQL_RESOURCE.]]></Val>
+          <Tgt Cat="Text" Stat="Loc" Orig="New">
+            <Val><![CDATA[Konfigurieren Sie eine gültige SQL-Ressource für die ausgewählte Cloud. Prüfen Sie in VS Code die Einstellung mssql.customEnvironment.sqlEndpoint. Für den eigenständigen SQL Tools Service prüfen Sie MSSQL_ENTRA_SQL_RESOURCE.]]></Val>
           </Tgt>
         </Str>
         <Disp Icon="Str" />

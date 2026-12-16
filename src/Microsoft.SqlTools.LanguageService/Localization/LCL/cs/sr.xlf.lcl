@@ -10,11 +10,47 @@
     <Disp Icon="Expand" Expand="true" Disp="true" LocTbl="false" />
     <Item ItemId=";Xliff Resources" ItemType="0" PsrId="308" Leaf="false">
       <Disp Icon="Str" Disp="true" LocTbl="false" />
+      <Item ItemId=";DataverseFailoverPartnerUnsupported" ItemType="0" PsrId="308" Leaf="true">
+        <Str Cat="Text">
+          <Val><![CDATA[A Dataverse connection must target a single organization. Remove Failover Partner from the connection settings.]]></Val>
+          <Tgt Cat="Text" Stat="Loc" Orig="New">
+            <Val><![CDATA[Připojení k Dataverse musí cílit na jedinou organizaci. Z nastavení připojení odeberte Failover Partner.]]></Val>
+          </Tgt>
+        </Str>
+        <Disp Icon="Str" />
+      </Item>
       <Item ItemId=";ErrorEmptyStringReplacement" ItemType="0" PsrId="308" Leaf="true">
         <Str Cat="Text">
           <Val><![CDATA[Replacement of an empty string by an empty string.]]></Val>
           <Tgt Cat="Text" Stat="Loc" Orig="New">
             <Val><![CDATA[Nahrazení prázdného řetězce prázdným řetězcem]]></Val>
+          </Tgt>
+        </Str>
+        <Disp Icon="Str" />
+      </Item>
+      <Item ItemId=";SqlTokenAudienceMismatch" ItemType="0" PsrId="308" Leaf="true">
+        <Str Cat="Text">
+          <Val><![CDATA[The requested token audience does not match the configured SQL resource or the selected Dataverse organization.]]></Val>
+          <Tgt Cat="Text" Stat="Loc" Orig="New">
+            <Val><![CDATA[Cílová skupina požadovaného tokenu neodpovídá nakonfigurovanému prostředku SQL nebo vybrané organizaci Dataverse.]]></Val>
+          </Tgt>
+        </Str>
+        <Disp Icon="Str" />
+      </Item>
+      <Item ItemId=";SqlTokenAudienceMissing" ItemType="0" PsrId="308" Leaf="true">
+        <Str Cat="Text">
+          <Val><![CDATA[A SQL token request must specify an audience.]]></Val>
+          <Tgt Cat="Text" Stat="Loc" Orig="New">
+            <Val><![CDATA[V žádosti o token SQL musí být uvedená cílová skupina.]]></Val>
+          </Tgt>
+        </Str>
+        <Disp Icon="Str" />
+      </Item>
+      <Item ItemId=";SqlTokenAudienceUnconfigured" ItemType="0" PsrId="308" Leaf="true">
+        <Str Cat="Text">
+          <Val><![CDATA[Configure a valid SQL resource for the selected cloud. In VS Code, check mssql.customEnvironment.sqlEndpoint. For standalone SQL Tools Service, check MSSQL_ENTRA_SQL_RESOURCE.]]></Val>
+          <Tgt Cat="Text" Stat="Loc" Orig="New">
+            <Val><![CDATA[Nakonfigurujte platný prostředek SQL pro vybraný cloud. Ve VS Code zkontrolujte mssql.customEnvironment.sqlEndpoint. U samostatné služby SQL Tools Service zkontrolujte MSSQL_ENTRA_SQL_RESOURCE.]]></Val>
           </Tgt>
         </Str>
         <Disp Icon="Str" />
