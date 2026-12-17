@@ -5,8 +5,14 @@
 
 #nullable disable
 
+using System;
+using System.Data;
+using System.Data.Common;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.SqlTools.ServiceLayer.Connection;
+using Microsoft.SqlTools.ServiceLayer.Metadata;
+using Microsoft.SqlTools.ServiceLayer.Metadata.Contracts;
 using Microsoft.SqlTools.ServiceLayer.QueryExecution;
 using Microsoft.SqlTools.ServiceLayer.QueryExecution.Contracts;
 using Microsoft.SqlTools.ServiceLayer.QueryExecution.Contracts.ExecuteRequests;
@@ -134,6 +140,123 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.QueryExecution
             Assert.AreEqual(true, query.HasCancelled);
             Assert.AreEqual(false, query.HasExecuted);
             Assert.AreEqual("Error Occured", errorMessage);
+        }
+
+        [Test]
+        public async Task BatchCancelDoesNotBlockCallerWhenDbCommandCancelHangs()
+        {
+            using var releaseCancel = new ManualResetEventSlim(false);
+            var executionStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var connection = new BlockingCancelDbConnection(executionStarted, releaseCancel);
+            var batch = new Batch(Constants.StandardQuery, Common.SubsectionDocument, Common.Ordinal, MemoryFileSystem.GetFileStreamFactory());
+            using var cts = new CancellationTokenSource();
+
+            try
+            {
+                Task executeTask = batch.Execute(connection, cts.Token);
+                await executionStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                cts.Cancel();
+                sw.Stop();
+
+                Assert.That(sw.Elapsed, Is.LessThan(TimeSpan.FromSeconds(2)), "Cancelling a batch must not block synchronously on DbCommand.Cancel().");
+                Assert.ThrowsAsync<TaskCanceledException>(async () => await executeTask);
+                Assert.That(batch.HasError, Is.False);
+            }
+            finally
+            {
+                releaseCancel.Set();
+            }
+        }
+
+        [Test]
+        public void ResultSetReadCancelledBeforeReadingDoesNotThrowNullReference()
+        {
+            var resultSet = new ResultSet(0, 0, MemoryFileSystem.GetFileStreamFactory());
+            var readerMock = new Mock<DbDataReader>();
+            using var cts = new CancellationTokenSource();
+            cts.Cancel();
+
+            Assert.ThrowsAsync<OperationCanceledException>(() => resultSet.ReadResultToEnd(readerMock.Object, cts.Token));
+        }
+
+        [Test]
+        public async Task HandleGetServerContextualizationRequestSendsErrorWhenDisconnected()
+        {
+            var errorSent = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var requestContext = new Mock<Microsoft.SqlTools.Hosting.Protocol.RequestContext<GetServerContextualizationResult>>();
+            requestContext
+                .Setup(rc => rc.SendError(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>()))
+                .Callback<string, int, string>((msg, _, __) => errorSent.TrySetResult(msg))
+                .Returns(Task.CompletedTask);
+
+            await MetadataService.HandleGetServerContextualizationRequest(
+                new GetServerContextualizationParams { OwnerUri = "disconnected://uri", DatabaseName = "master" },
+                requestContext.Object);
+
+            string errorMessage = await errorSent.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.That(errorMessage, Is.Not.Empty);
+        }
+
+        private sealed class BlockingCancelDbConnection : DbConnection
+        {
+            private readonly TaskCompletionSource<bool> executionStarted;
+            private readonly ManualResetEventSlim releaseCancel;
+
+            public BlockingCancelDbConnection(TaskCompletionSource<bool> executionStarted, ManualResetEventSlim releaseCancel)
+            {
+                this.executionStarted = executionStarted;
+                this.releaseCancel = releaseCancel;
+            }
+
+            public override string ConnectionString { get; set; }
+            public override string Database => "master";
+            public override string DataSource => "localhost";
+            public override string ServerVersion => "16.0";
+            public override ConnectionState State => ConnectionState.Open;
+            public override void ChangeDatabase(string databaseName) { }
+            public override void Close() { }
+            public override void Open() { }
+            protected override DbTransaction BeginDbTransaction(IsolationLevel isolationLevel) => throw new NotSupportedException();
+            protected override DbCommand CreateDbCommand() => new BlockingCancelDbCommand(this, executionStarted, releaseCancel);
+        }
+
+        private sealed class BlockingCancelDbCommand : DbCommand
+        {
+            private readonly TaskCompletionSource<bool> executionStarted;
+            private readonly ManualResetEventSlim releaseCancel;
+
+            public BlockingCancelDbCommand(DbConnection connection, TaskCompletionSource<bool> executionStarted, ManualResetEventSlim releaseCancel)
+            {
+                DbConnection = connection;
+                this.executionStarted = executionStarted;
+                this.releaseCancel = releaseCancel;
+            }
+
+            public override string CommandText { get; set; }
+            public override int CommandTimeout { get; set; }
+            public override CommandType CommandType { get; set; }
+            public override bool DesignTimeVisible { get; set; }
+            public override UpdateRowSource UpdatedRowSource { get; set; }
+            protected override DbConnection DbConnection { get; set; }
+            protected override DbParameterCollection DbParameterCollection => throw new NotSupportedException();
+            protected override DbTransaction DbTransaction { get; set; }
+            public override void Cancel() => releaseCancel.Wait(TimeSpan.FromSeconds(10));
+            public override int ExecuteNonQuery() => throw new NotSupportedException();
+            public override object ExecuteScalar() => throw new NotSupportedException();
+            public override void Prepare() { }
+            protected override DbParameter CreateDbParameter() => throw new NotSupportedException();
+            protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior) => throw new NotSupportedException();
+
+            protected override async Task<DbDataReader> ExecuteDbDataReaderAsync(CommandBehavior behavior, CancellationToken cancellationToken)
+            {
+                // Mirror Microsoft.Data.SqlClient's synchronous token registration of Cancel().
+                using var providerCancelRegistration = cancellationToken.Register(Cancel);
+                executionStarted.TrySetResult(true);
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+                return null;
+            }
         }
     }
 }

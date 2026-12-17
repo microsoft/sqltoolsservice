@@ -307,7 +307,7 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
             {
                 await DoExecute(conn, cancellationToken, onErrorAction);
             }
-            catch (TaskCanceledException)
+            catch (OperationCanceledException)
             {
                 // Cancellation isn't considered an error condition
                 await SendMessage(SR.QueryServiceQueryCancelled, false);
@@ -395,93 +395,134 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
 
             // Create a command that we'll use for executing the query
             using (DbCommand dbCommand = CreateCommand(conn))
+            using (CancellationTokenSource commandCts = new CancellationTokenSource())
             {
-                // Make sure that we cancel the command if the cancellation token is cancelled. The
-                // registration is scoped to the command so a later cancel cannot call into a
-                // command that has already been disposed.
-                using var cancellationRegistration = cancellationToken.Register(() => dbCommand?.Cancel());
-
-                // Setup the command for executing the batch
-                dbCommand.CommandText = BatchText;
-                dbCommand.CommandType = CommandType.Text;
-                dbCommand.CommandTimeout = 0;
-
-                if (WorkspaceService<SqlToolsSettings>.Instance.CurrentSettings.QueryExecutionSettings.IsAlwaysEncryptedParameterizationEnabled)
+                int commandDisposed = 0;
+                // Use a child CancellationTokenSource cancelled via Task.Run so HandleCancelRequest
+                // never blocks synchronously on SqlClient's internal token cancellation callback or
+                // DbCommand.Cancel() when a socket is dead or contending on a lock.
+                using var cancellationRegistration = cancellationToken.Register(() =>
                 {
-                    dbCommand.Parameterize();
-                }
-
-                List<DbColumn[]> columnSchemas = null;
-                if (getFullColumnSchema)
-                {
-                    // Executing the same query twice with different command behavior causes the second
-                    // execution to return no rows if there's a trailing comment with no newline after,
-                    // so add a newline to the end of the query. See https://github.com/Microsoft/sqlopsstudio/issues/1424
-                    dbCommand.CommandText += Environment.NewLine;
-
-                    ConnectionService.EnsureConnectionIsOpen(conn);
-
-                    // Fetch schema info separately, since CommandBehavior.KeyInfo will include primary
-                    // key columns in the result set, even if they weren't part of the select statement.
-                    // Extra key columns get added to the end, so just correlate via Column Ordinal.
-                    columnSchemas = new List<DbColumn[]>();
-                    using (DbDataReader reader = dbCommand.ExecuteReader(CommandBehavior.KeyInfo | CommandBehavior.SchemaOnly))
+                    _ = Task.Run(() =>
                     {
-                        if (reader != null && reader.CanGetColumnSchema())
+                        try
                         {
-                            do
+                            commandCts.Cancel();
+                        }
+                        catch (ObjectDisposedException)
+                        {
+                            // Command already completed and disposed commandCts
+                        }
+                        catch (Exception ex)
+                        {
+                            Logger.Warning($"Error cancelling command token: {ex.Message}");
+                        }
+
+                        if (Volatile.Read(ref commandDisposed) != 0)
+                        {
+                            return;
+                        }
+
+                        try
+                        {
+                            dbCommand?.Cancel();
+                        }
+                        catch (Exception ex)
+                        {
+                            Logger.Warning($"Error cancelling DbCommand: {ex.Message}");
+                        }
+                    });
+                });
+
+                CancellationToken commandToken = commandCts.Token;
+                try
+                {
+                    // Setup the command for executing the batch
+                    dbCommand.CommandText = BatchText;
+                    dbCommand.CommandType = CommandType.Text;
+                    dbCommand.CommandTimeout = 0;
+
+                    if (WorkspaceService<SqlToolsSettings>.Instance.CurrentSettings.QueryExecutionSettings.IsAlwaysEncryptedParameterizationEnabled)
+                    {
+                        dbCommand.Parameterize();
+                    }
+
+                    List<DbColumn[]> columnSchemas = null;
+                    if (getFullColumnSchema)
+                    {
+                        // Executing the same query twice with different command behavior causes the second
+                        // execution to return no rows if there's a trailing comment with no newline after,
+                        // so add a newline to the end of the query. See https://github.com/Microsoft/sqlopsstudio/issues/1424
+                        dbCommand.CommandText += Environment.NewLine;
+
+                        await ConnectionService.EnsureConnectionIsOpenAsync(conn, commandToken);
+
+                        // Fetch schema info separately, since CommandBehavior.KeyInfo will include primary
+                        // key columns in the result set, even if they weren't part of the select statement.
+                        // Extra key columns get added to the end, so just correlate via Column Ordinal.
+                        columnSchemas = new List<DbColumn[]>();
+                        using (DbDataReader reader = await dbCommand.ExecuteReaderAsync(CommandBehavior.KeyInfo | CommandBehavior.SchemaOnly, commandToken))
+                        {
+                            if (reader != null && reader.CanGetColumnSchema())
                             {
-                                cancellationToken.ThrowIfCancellationRequested();
-                                columnSchemas.Add(reader.GetColumnSchema().ToArray());
-                            } while (reader.NextResult());
+                                do
+                                {
+                                    cancellationToken.ThrowIfCancellationRequested();
+                                    columnSchemas.Add(reader.GetColumnSchema().ToArray());
+                                } while (await reader.NextResultAsync(commandToken));
+                            }
                         }
                     }
-                }
 
-                ConnectionService.EnsureConnectionIsOpen(conn);
+                    await ConnectionService.EnsureConnectionIsOpenAsync(conn, commandToken);
 
-                // Execute the command to get back a reader
-                using (DbDataReader reader = dbCommand.ExecuteReader())
-                {
-                    do
+                    // Execute the command to get back a reader
+                    using (DbDataReader reader = await dbCommand.ExecuteReaderAsync(commandToken))
                     {
-                        // Verify that the cancellation token hasn't been canceled
-                        cancellationToken.ThrowIfCancellationRequested();
-
-                        // Skip this result set if there aren't any rows (i.e. UPDATE/DELETE/etc queries)
-                        if (!reader.HasRows && reader.FieldCount == 0)
+                        do
                         {
-                            continue;
-                        }
+                            // Verify that the cancellation token hasn't been canceled
+                            cancellationToken.ThrowIfCancellationRequested();
 
-                        // This resultset has results (i.e. SELECT/etc queries)
-                        ResultSet resultSet = new ResultSet(resultSets.Count, Id, outputFileFactory);
-                        resultSet.ResultAvailable += ResultSetAvailable;
-                        resultSet.ResultUpdated += ResultSetUpdated;
-                        resultSet.ResultCompletion += ResultSetCompletion;
+                            // Skip this result set if there aren't any rows (i.e. UPDATE/DELETE/etc queries)
+                            if (!reader.HasRows && reader.FieldCount == 0)
+                            {
+                                continue;
+                            }
 
-                        // Add the result set to the results of the query
-                        lock (resultSets)
+                            // This resultset has results (i.e. SELECT/etc queries)
+                            ResultSet resultSet = new ResultSet(resultSets.Count, Id, outputFileFactory);
+                            resultSet.ResultAvailable += ResultSetAvailable;
+                            resultSet.ResultUpdated += ResultSetUpdated;
+                            resultSet.ResultCompletion += ResultSetCompletion;
+
+                            // Add the result set to the results of the query
+                            lock (resultSets)
+                            {
+                                resultSets.Add(resultSet);
+                            }
+
+                            // Read until we hit the end of the result set
+                            await resultSet.ReadResultToEnd(reader, cancellationToken);
+
+                        } while (await reader.NextResultAsync(commandToken));
+
+                        // If there were no messages, for whatever reason (NO COUNT set, messages 
+                        // were emitted, records returned), output a "successful" message
+                        if (!messagesSent)
                         {
-                            resultSets.Add(resultSet);
+                            await SendMessage(SR.QueryServiceCompletedSuccessfully, false);
                         }
+                    }
 
-                        // Read until we hit the end of the result set
-                        await resultSet.ReadResultToEnd(reader, cancellationToken);
-
-                    } while (reader.NextResult());
-
-                    // If there were no messages, for whatever reason (NO COUNT set, messages 
-                    // were emitted, records returned), output a "successful" message
-                    if (!messagesSent)
+                    if (columnSchemas != null)
                     {
-                        await SendMessage(SR.QueryServiceCompletedSuccessfully, false);
+                        ExtendResultMetadata(columnSchemas, resultSets);
                     }
                 }
-
-                if (columnSchemas != null)
+                finally
                 {
-                    ExtendResultMetadata(columnSchemas, resultSets);
+                    Interlocked.Exchange(ref commandDisposed, 1);
                 }
             }
         }

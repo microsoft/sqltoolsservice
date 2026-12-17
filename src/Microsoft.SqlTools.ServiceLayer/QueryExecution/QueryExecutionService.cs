@@ -241,9 +241,9 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
             serviceHost.SetRequestHandler(QueryExecutionOptionsRequest.Type, HandleQueryExecutionOptionsRequest, true);
             serviceHost.SetRequestHandler(CopyResultsRequest.Type, HandleCopyResultsRequest, true);
             serviceHost.SetRequestHandler(CopyResults2Request.Type, HandleCopyResults2Request, true);
-            serviceHost.SetEventHandler(Copy2CancelEvent.Type, HandleCopy2CancelEvent);
+            serviceHost.SetEventHandler(Copy2CancelEvent.Type, HandleCopy2CancelEvent, true);
             serviceHost.SetRequestHandler(GridSelectionSummaryRequest.Type, HandleGridSelectionSummaryRequest, true);
-            serviceHost.SetEventHandler(GridSelectionSummaryCancelEvent.Type, HandleGridSelectionSummaryCancelEvent);
+            serviceHost.SetEventHandler(GridSelectionSummaryCancelEvent.Type, HandleGridSelectionSummaryCancelEvent, true);
 
             // Register the file open update handler
             WorkspaceService<SqlToolsSettings>.Instance.RegisterTextDocCloseCallback(HandleDidCloseTextDocumentNotification);

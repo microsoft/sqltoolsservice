@@ -8,6 +8,8 @@ using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Data.Common;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.SqlServer.Management.Common;
 using Microsoft.SqlTools.ServiceLayer.Admin.Contracts;
 using Microsoft.SqlTools.ServiceLayer.Connection.Contracts;
@@ -53,6 +55,8 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
     interface IListDatabaseRequestHandler
     {
         ListDatabasesResponse HandleRequest(ISqlConnectionFactory connectionFactory, ConnectionInfo connectionInfo);
+
+        Task<ListDatabasesResponse> HandleRequestAsync(ISqlConnectionFactory connectionFactory, ConnectionInfo connectionInfo, CancellationToken cancellationToken = default);
     }
 
     /// <summary>
@@ -102,6 +106,70 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
 
             }
             return response;
+        }
+
+        public async Task<ListDatabasesResponse> HandleRequestAsync(
+            ISqlConnectionFactory connectionFactory,
+            ConnectionInfo connectionInfo,
+            CancellationToken cancellationToken = default)
+        {
+            ListDatabasesResponse response = new ListDatabasesResponse();
+            ConnectionDetails connectionDetails = connectionInfo.ConnectionDetails.Clone();
+            var databasesToTry = new List<string>() { CommonConstants.MasterDatabaseName };
+            if (connectionDetails.DatabaseName != CommonConstants.MasterDatabaseName)
+            {
+                databasesToTry.Add(connectionDetails.DatabaseName);
+            }
+            for (int i = 0; i < databasesToTry.Count; i++)
+            {
+                try
+                {
+                    connectionDetails.DatabaseName = databasesToTry[i];
+                    var results = await this.GetResultsAsync(connectionFactory, connectionDetails, cancellationToken);
+                    SetResponse(response, results);
+                    break;
+                }
+                catch (Microsoft.Data.SqlClient.SqlException ex)
+                {
+                    if (i != databasesToTry.Count - 1 && (ex.Number == 18456 || ex.Number == 40532))
+                    {
+                        Logger.Information(string.Format("Failed to get database list from database '{0}', will fallback to original database.", databasesToTry[i]));
+                        continue;
+                    }
+                    else
+                    {
+                        throw;
+                    }
+                }
+            }
+            return response;
+        }
+
+        private async Task<T[]> GetResultsAsync(
+            ISqlConnectionFactory connectionFactory,
+            ConnectionDetails connectionDetails,
+            CancellationToken cancellationToken)
+        {
+            List<T> results = new List<T>();
+            using (var connection = connectionFactory.CreateSqlConnection(ConnectionService.BuildConnectionString(connectionDetails), connectionDetails.AzureAccountToken))
+            {
+                await connection.OpenAsync(cancellationToken);
+                using (DbCommand command = connection.CreateCommand())
+                {
+                    command.CommandText = this.QueryText;
+                    command.CommandTimeout = 15;
+                    command.CommandType = CommandType.Text;
+                    using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+                    {
+                        while (await reader.ReadAsync(cancellationToken))
+                        {
+                            results.Add(this.CreateItem(reader));
+                        }
+                    }
+                }
+                connection.Close();
+            }
+            return results.ToArray();
         }
 
         private T[] GetResults(ISqlConnectionFactory connectionFactory, ConnectionDetails connectionDetails)

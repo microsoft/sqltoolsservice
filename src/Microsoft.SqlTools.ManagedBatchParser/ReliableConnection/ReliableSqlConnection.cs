@@ -229,6 +229,52 @@ SET NUMERIC_ROUNDABORT OFF;";
             }
         }
 
+        [System.Diagnostics.CodeAnalysis.SuppressMessage("Microsoft.Security", "CA2100:Review SQL queries for security vulnerabilities")]
+        internal static async Task SetLockAndCommandTimeoutAsync(DbConnection conn, CancellationToken cancellationToken)
+        {
+            Validate.IsNotNull(nameof(conn), conn);
+
+            if (conn is ReliableSqlConnection reliableConn)
+            {
+                conn = reliableConn._underlyingConnection;
+            }
+
+            const string setLockTimeout = @"set LOCK_TIMEOUT {0}";
+
+            using (DbCommand cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = string.Format(CultureInfo.InvariantCulture, setLockTimeout, AmbientSettings.LockTimeoutMilliSeconds);
+                cmd.CommandType = CommandType.Text;
+                cmd.CommandTimeout = CachedServerInfo.Instance.GetQueryTimeoutSeconds(conn);
+                await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        internal static async Task SetDefaultAnsiSettingsAsync(DbConnection conn, bool isSqlDw, CancellationToken cancellationToken)
+        {
+            Validate.IsNotNull(nameof(conn), conn);
+
+            if (conn is ReliableSqlConnection reliableConn)
+            {
+                conn = reliableConn._underlyingConnection;
+            }
+
+            using (DbCommand cmd = conn.CreateCommand())
+            {
+                cmd.CommandTimeout = CachedServerInfo.Instance.GetQueryTimeoutSeconds(conn);
+                if (!isSqlDw)
+                {
+                    cmd.CommandText = @"SET ANSI_NULLS, ANSI_PADDING, ANSI_WARNINGS, ARITHABORT, CONCAT_NULL_YIELDS_NULL, QUOTED_IDENTIFIER ON;
+SET NUMERIC_ROUNDABORT OFF;";
+                }
+                else
+                {
+                    cmd.CommandText = @"SET ANSI_NULLS ON; SET ANSI_PADDING ON; SET ANSI_WARNINGS ON; SET ARITHABORT ON; SET CONCAT_NULL_YIELDS_NULL ON; SET QUOTED_IDENTIFIER ON;";
+                }
+                await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+
         /// <summary>
         /// Gets or sets the connection string for opening a connection to the SQL Azure database.
         /// </summary>
@@ -336,31 +382,21 @@ SET NUMERIC_ROUNDABORT OFF;";
         /// Opens a database connection with the settings specified by the ConnectionString
         /// property of the provider-specific Connection object.
         /// </summary>
-        public override Task OpenAsync(CancellationToken token)
+        public override async Task OpenAsync(CancellationToken token)
         {
             // Make sure that the token isn't cancelled before we try
-            if (token.IsCancellationRequested)
-            {
-                return Task.FromCanceled(token);
-            }
+            token.ThrowIfCancellationRequested();
 
             // Check if retry policy was specified, if not, disable retries by executing the Open method using RetryPolicy.NoRetry.
-            try
+            await _connectionRetryPolicy.ExecuteActionAsync(async ct =>
             {
-                return _connectionRetryPolicy.ExecuteAction(async () =>
+                if (_underlyingConnection.State != ConnectionState.Open)
                 {
-                    if (_underlyingConnection.State != ConnectionState.Open)
-                    {
-                        await _underlyingConnection.OpenAsync(token);
-                    }
-                    SetLockAndCommandTimeout(_underlyingConnection);
-                    SetDefaultAnsiSettings(_underlyingConnection, IsSqlDwConnection(_underlyingConnection));
-                });
-            }
-            catch (Exception e)
-            {
-                return Task.FromException(e);
-            }
+                    await _underlyingConnection.OpenAsync(ct).ConfigureAwait(false);
+                }
+                await SetLockAndCommandTimeoutAsync(_underlyingConnection, ct).ConfigureAwait(false);
+                await SetDefaultAnsiSettingsAsync(_underlyingConnection, IsSqlDwConnection(_underlyingConnection), ct).ConfigureAwait(false);
+            }, token).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -662,6 +698,147 @@ SET NUMERIC_ROUNDABORT OFF;";
 
                 return command.ExecuteNonQuery();
             });
+        }
+
+        private async Task VerifyConnectionOpenAsync(DbCommand command, CancellationToken cancellationToken)
+        {
+            command.Connection ??= _underlyingConnection;
+
+            if (command.Connection.State != ConnectionState.Open)
+            {
+                SqlConnection.ClearPool(_underlyingConnection);
+                await command.Connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        internal async Task<DbDataReader> ExecuteReaderAsync(SqlCommand command, CommandBehavior behavior, CancellationToken cancellationToken)
+        {
+            Tuple<string, bool>[] sessionSettings = null;
+            return await _commandRetryPolicy.ExecuteActionAsync(async ct =>
+            {
+                await VerifyConnectionOpenAsync(command, ct).ConfigureAwait(false);
+                sessionSettings = await CacheOrReplaySessionSettingsAsync(command, sessionSettings, ct).ConfigureAwait(false);
+
+                return (DbDataReader)await command.ExecuteReaderAsync(behavior, ct).ConfigureAwait(false);
+            }, cancellationToken).ConfigureAwait(false);
+        }
+
+        internal async Task<int> ExecuteNonQueryAsync(SqlCommand command, CancellationToken cancellationToken)
+        {
+            Tuple<string, bool>[] sessionSettings = null;
+            return await _commandRetryPolicy.ExecuteActionAsync(async ct =>
+            {
+                await VerifyConnectionOpenAsync(command, ct).ConfigureAwait(false);
+                sessionSettings = await CacheOrReplaySessionSettingsAsync(command, sessionSettings, ct).ConfigureAwait(false);
+
+                return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }, cancellationToken).ConfigureAwait(false);
+        }
+
+        internal async Task<object> ExecuteScalarAsync(SqlCommand command, CancellationToken cancellationToken)
+        {
+            Tuple<string, bool>[] sessionSettings = null;
+            return await _commandRetryPolicy.ExecuteActionAsync(async ct =>
+            {
+                await VerifyConnectionOpenAsync(command, ct).ConfigureAwait(false);
+                sessionSettings = await CacheOrReplaySessionSettingsAsync(command, sessionSettings, ct).ConfigureAwait(false);
+
+                return await command.ExecuteScalarAsync(ct).ConfigureAwait(false);
+            }, cancellationToken).ConfigureAwait(false);
+        }
+
+        public async Task<Tuple<string, bool>[]> CacheOrReplaySessionSettingsAsync(DbCommand originalCommand, Tuple<string, bool>[] sessionSettings, CancellationToken cancellationToken)
+        {
+            if (sessionSettings == null)
+            {
+                sessionSettings = await QuerySessionSettingsAsync(originalCommand, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                await SetSessionSettingsAsync(originalCommand.Connection, sessionSettings, cancellationToken).ConfigureAwait(false);
+            }
+
+            return sessionSettings;
+        }
+
+        private async Task<Tuple<string, bool>[]> QuerySessionSettingsAsync(DbCommand originalCommand, CancellationToken cancellationToken)
+        {
+            Tuple<string, bool>[] sessionSettings = new Tuple<string, bool>[2];
+
+            DbConnection connection = originalCommand.Connection;
+            if (IsSqlDwConnection(connection) || IsSqlOnDemandConnection(connection))
+            {
+                sessionSettings[0] = Tuple.Create("ANSI_NULLS", true);
+                sessionSettings[1] = Tuple.Create("QUOTED_IDENTIFIER", true);
+            }
+            else
+            {
+                using (DbCommand localCommand = connection.CreateCommand())
+                {
+                    localCommand.Transaction = originalCommand.Transaction;
+                    localCommand.CommandText = "SELECT ISNULL(SESSIONPROPERTY ('ANSI_NULLS'), 0), ISNULL(SESSIONPROPERTY ('QUOTED_IDENTIFIER'), 1)";
+                    using (DbDataReader reader = await localCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+                    {
+                        if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                        {
+                            sessionSettings[0] = Tuple.Create("ANSI_NULLS", ((int)reader[0] == 1));
+                            sessionSettings[1] = Tuple.Create("QUOTED_IDENTIFIER", ((int)reader[1] == 1));
+                        }
+                        else
+                        {
+                            Debug.Assert(false, "Reader cannot be empty");
+                        }
+                    }
+                }
+            }
+            return sessionSettings;
+        }
+
+        private async Task SetSessionSettingsAsync(DbConnection connection, Tuple<string, bool>[] settings, CancellationToken cancellationToken)
+        {
+            List<string> setONOptions = new List<string>();
+            List<string> setOFFOptions = new List<string>();
+            if (settings != null)
+            {
+                foreach (Tuple<string, bool> setting in settings)
+                {
+                    if (setting.Item2)
+                    {
+                        setONOptions.Add(setting.Item1);
+                    }
+                    else
+                    {
+                        setOFFOptions.Add(setting.Item1);
+                    }
+                }
+            }
+
+            await SetSessionSettingsAsync(connection, setONOptions, "ON", cancellationToken).ConfigureAwait(false);
+            await SetSessionSettingsAsync(connection, setOFFOptions, "OFF", cancellationToken).ConfigureAwait(false);
+        }
+
+        [System.Diagnostics.CodeAnalysis.SuppressMessage("Microsoft.Security", "CA2100:Review SQL queries for security vulnerabilities")]
+        private static async Task SetSessionSettingsAsync(DbConnection connection, List<string> sessionOptions, string onOff, CancellationToken cancellationToken)
+        {
+            if (sessionOptions.Count > 0)
+            {
+                using (DbCommand localCommand = connection.CreateCommand())
+                {
+                    StringBuilder builder = new StringBuilder("SET ");
+                    for (int i = 0; i < sessionOptions.Count; i++)
+                    {
+                        if (i > 0)
+                        {
+                            builder.Append(',');
+                        }
+                        builder.Append(sessionOptions[i]);
+                    }
+                    builder.Append(" ");
+                    builder.Append(onOff);
+                    localCommand.CommandText = builder.ToString();
+                    await localCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                }
+            }
         }
     }
 }

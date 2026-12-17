@@ -29,6 +29,7 @@ using System.Diagnostics;
 using System.Diagnostics.Contracts;
 using System.Globalization;
 using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.SqlTools.BatchParser.Utility;
 
 namespace Microsoft.SqlTools.ServiceLayer.Connection.ReliableConnection
@@ -225,6 +226,105 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection.ReliableConnection
                 {
                     token.Value.ThrowIfCancellationRequested();
                 }
+            }
+        }
+
+        /// <summary>
+        /// Asynchronously and repetitively executes the specified action while it satisfies the current retry policy.
+        /// </summary>
+        public Task ExecuteActionAsync(Func<Task> func, CancellationToken token = default)
+        {
+            return ExecuteActionAsync<object>(async (_, __) =>
+            {
+                await func().ConfigureAwait(false);
+                return null;
+            }, token);
+        }
+
+        /// <summary>
+        /// Asynchronously and repetitively executes the specified cancellable action while it satisfies the current retry policy.
+        /// </summary>
+        public Task ExecuteActionAsync(Func<CancellationToken, Task> func, CancellationToken token = default)
+        {
+            return ExecuteActionAsync<object>(async (_, ct) =>
+            {
+                await func(ct).ConfigureAwait(false);
+                return null;
+            }, token);
+        }
+
+        /// <summary>
+        /// Asynchronously and repetitively executes the specified action while it satisfies the current retry policy.
+        /// </summary>
+        public Task<T> ExecuteActionAsync<T>(Func<CancellationToken, Task<T>> func, CancellationToken token = default)
+        {
+            return ExecuteActionAsync((_, ct) => func(ct), token);
+        }
+
+        /// <summary>
+        /// Asynchronously and repetitively executes the specified action while it satisfies the current retry policy,
+        /// using non-blocking cancellable delays between retry attempts.
+        /// </summary>
+        public async Task<R> ExecuteActionAsync<R>(Func<RetryState, CancellationToken, Task<R>> func, CancellationToken token = default)
+        {
+            RetryState retryState = CreateRetryState();
+
+            token.ThrowIfCancellationRequested();
+
+            while (true)
+            {
+                try
+                {
+                    return await func(retryState, token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (RetryLimitExceededException limitExceededEx)
+                {
+                    if (limitExceededEx.InnerException != null)
+                    {
+                        throw limitExceededEx.InnerException;
+                    }
+
+                    return default(R);
+                }
+                catch (Exception ex)
+                {
+                    // Do not retry if the caller cancelled the operation (e.g. SqlClient throws SqlException on cancel).
+                    if (token.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+
+                    retryState.LastError = ex;
+
+                    if (retryState.RetryCount > 0 || this.ShouldIgnoreOnFirstTry)
+                    {
+                        if (ShouldIgnoreError(retryState))
+                        {
+                            OnIgnoreErrorOccurred(retryState);
+                            return default(R);
+                        }
+                    }
+
+                    retryState.RetryCount++;
+
+                    if (!ShouldRetry(retryState))
+                    {
+                        throw;
+                    }
+                }
+
+                OnRetryOccurred(retryState);
+
+                if ((retryState.RetryCount > 1 || !FastFirstRetry) && !retryState.IsDelayDisabled)
+                {
+                    await Task.Delay(retryState.Delay, token).ConfigureAwait(false);
+                }
+
+                token.ThrowIfCancellationRequested();
             }
         }
 

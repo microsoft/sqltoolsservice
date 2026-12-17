@@ -7,10 +7,12 @@
 
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Data.Common;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.SqlTools.ServiceLayer.Connection;
 using Microsoft.SqlTools.ServiceLayer.EditData;
@@ -1289,6 +1291,74 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.EditData
 
             // ... The edit cache should not be empty
             Assert.That(s.EditCache, Is.Not.Empty);
+        }
+
+        [Test]
+        public async Task CommitEditsCanBeCancelledViaCancelCommit()
+        {
+            EditSession s = await GetBasicSession();
+            DbConnection conn = new TestSqlConnection(null);
+            var executionStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            var edit = new Mock<RowEditBase>();
+            edit.Setup(e => e.GetCommand(It.IsAny<DbConnection>()))
+                .Returns(() => new CancellableEditDbCommand(conn, executionStarted));
+            s.EditCache[0] = edit.Object;
+
+            bool successCalled = false;
+            Exception failureException = null;
+            s.CommitEdits(conn,
+                () =>
+                {
+                    successCalled = true;
+                    return Task.CompletedTask;
+                },
+                e =>
+                {
+                    failureException = e;
+                    return Task.CompletedTask;
+                });
+
+            await executionStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            s.CancelCommit();
+            await s.CommitTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.That(successCalled, Is.False);
+            Assert.That(failureException, Is.InstanceOf<OperationCanceledException>());
+            Assert.That(s.EditCache, Is.Not.Empty);
+        }
+
+        private sealed class CancellableEditDbCommand : DbCommand
+        {
+            private readonly TaskCompletionSource<bool> executionStarted;
+
+            public CancellableEditDbCommand(DbConnection connection, TaskCompletionSource<bool> executionStarted)
+            {
+                DbConnection = connection;
+                this.executionStarted = executionStarted;
+            }
+
+            public override string CommandText { get; set; }
+            public override int CommandTimeout { get; set; }
+            public override CommandType CommandType { get; set; }
+            public override bool DesignTimeVisible { get; set; }
+            public override UpdateRowSource UpdatedRowSource { get; set; }
+            protected override DbConnection DbConnection { get; set; }
+            protected override DbParameterCollection DbParameterCollection => throw new NotSupportedException();
+            protected override DbTransaction DbTransaction { get; set; }
+            public override void Cancel() { }
+            public override int ExecuteNonQuery() => throw new NotSupportedException();
+            public override object ExecuteScalar() => throw new NotSupportedException();
+            public override void Prepare() { }
+            protected override DbParameter CreateDbParameter() => throw new NotSupportedException();
+            protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior) => throw new NotSupportedException();
+
+            protected override async Task<DbDataReader> ExecuteDbDataReaderAsync(CommandBehavior behavior, CancellationToken cancellationToken)
+            {
+                executionStarted.TrySetResult(true);
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+                return null;
+            }
         }
 
         #endregion

@@ -634,15 +634,25 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
                 // If any message notified us we had changed databases, then we must let the connection service know 
                 if (newDatabaseName != null)
                 {
-                    ConnectionService.Instance.ChangeConnectionDatabaseContext(editorConnection.OwnerUri, newDatabaseName);
+                    await ConnectionService.Instance.ChangeConnectionDatabaseContextAsync(editorConnection.OwnerUri, newDatabaseName);
                 }
 
-                foreach (Batch b in Batches)
+                if (sqlConn != null && !HasCancelled)
                 {
-                    if (b.HasError)
+                    foreach (Batch b in Batches)
                     {
-                        ConnectionService.EnsureConnectionIsOpen(sqlConn);
-                        break;
+                        if (b.HasError)
+                        {
+                            try
+                            {
+                                await ConnectionService.EnsureConnectionIsOpenAsync(sqlConn);
+                            }
+                            catch (Exception ex)
+                            {
+                                Logger.Warning($"Unable to reopen query connection after batch error: {ex.Message}");
+                            }
+                            break;
+                        }
                     }
                 }
             }

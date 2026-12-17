@@ -12,6 +12,7 @@ using System.Data.Common;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.SqlTools.ServiceLayer.EditData.Contracts;
 using Microsoft.SqlTools.ServiceLayer.EditData.UpdateManagement;
@@ -33,6 +34,8 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData
 
         private readonly IEditMetadataFactory metadataFactory;
         private EditTableMetadata objectMetadata;
+        private readonly Lock commitCancellationLock = new Lock();
+        private CancellationTokenSource commitCancellationSource;
 
         /// <summary>
         /// Constructs a new edit session bound to the result set and metadat object provided
@@ -255,8 +258,38 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData
                 throw new InvalidOperationException(SR.EditDataCommitInProgress);
             }
 
+            CancellationTokenSource cts = new CancellationTokenSource();
+            lock (commitCancellationLock)
+            {
+                commitCancellationSource = cts;
+            }
+
             // Start up the commit process
-            CommitTask = CommitEditsInternal(connection, successHandler, errorHandler);
+            CommitTask = CommitEditsInternal(connection, successHandler, errorHandler, cts);
+        }
+
+        /// <summary>
+        /// Cancels any in-progress commit operation for this edit session.
+        /// </summary>
+        public void CancelCommit()
+        {
+            CancellationTokenSource cts;
+            lock (commitCancellationLock)
+            {
+                cts = commitCancellationSource;
+            }
+
+            if (cts != null)
+            {
+                try
+                {
+                    cts.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // Commit already completed and disposed its CTS
+                }
+            }
         }
 
         /// <summary>
@@ -585,8 +618,13 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData
                 : FromSqlScript.DecodeMultipartIdentifier(initParams.ObjectName);
         }
 
-        private async Task CommitEditsInternal(DbConnection connection, Func<Task> successHandler, Func<Exception, Task> errorHandler)
+        private async Task CommitEditsInternal(
+            DbConnection connection,
+            Func<Task> successHandler,
+            Func<Exception, Task> errorHandler,
+            CancellationTokenSource cts)
         {
+            CancellationToken cancellationToken = cts.Token;
             try
             {
                 // @TODO: Add support for transactional commits
@@ -596,14 +634,59 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData
                 editOperations.Sort();
                 foreach (RowEditBase editOperation in editOperations)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     try
                     {
-                        // Get the command from the edit operation and execute it
+                        // Get the command from the edit operation and execute it asynchronously
                         using (DbCommand editCommand = editOperation.GetCommand(connection))
-                        using (DbDataReader reader = editCommand.ExecuteReader())
+                        using (CancellationTokenSource commandCts = new CancellationTokenSource())
                         {
-                            // Apply the changes of the command to the result set
-                            editOperation.ApplyChanges(reader);
+                            int commandDisposed = 0;
+                            using var cancellationRegistration = cancellationToken.Register(() =>
+                            {
+                                _ = Task.Run(() =>
+                                {
+                                    try
+                                    {
+                                        commandCts.Cancel();
+                                    }
+                                    catch (ObjectDisposedException)
+                                    {
+                                        // Command already completed and disposed commandCts
+                                    }
+                                    catch (Exception ex)
+                                    {
+                                        Logger.Warning($"Error cancelling edit command token: {ex.Message}");
+                                    }
+
+                                    if (Volatile.Read(ref commandDisposed) != 0)
+                                    {
+                                        return;
+                                    }
+
+                                    try
+                                    {
+                                        editCommand?.Cancel();
+                                    }
+                                    catch (Exception ex)
+                                    {
+                                        Logger.Warning($"Error cancelling edit DbCommand: {ex.Message}");
+                                    }
+                                });
+                            });
+
+                            try
+                            {
+                                using (DbDataReader reader = await editCommand.ExecuteReaderAsync(commandCts.Token))
+                                {
+                                    // Apply the changes of the command to the result set
+                                    editOperation.ApplyChanges(reader);
+                                }
+                            }
+                            finally
+                            {
+                                Interlocked.Exchange(ref commandDisposed, 1);
+                            }
                         }
                     }
                     catch (EditDataDeleteException)
@@ -623,6 +706,17 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData
             catch (Exception e)
             {
                 await errorHandler(e);
+            }
+            finally
+            {
+                lock (commitCancellationLock)
+                {
+                    if (ReferenceEquals(commitCancellationSource, cts))
+                    {
+                        commitCancellationSource = null;
+                    }
+                }
+                cts.Dispose();
             }
         }
 

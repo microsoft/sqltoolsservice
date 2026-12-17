@@ -212,12 +212,42 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Connection
             }
         }
 
+        [Test]
+        public async Task ChangeConnectionDatabaseContextAsyncAwaitsTokenFetcherAndOpensAsync()
+        {
+            var metadataConnection = CreateMetadataConnection();
+            info.ConnectionDetails.AuthenticationType = "AzureMFA";
+            info.ConnectionDetails.AzureAccountToken = "old-token";
+            info.AzureResourceUri = "https://database.windows.net/";
+
+            var tokenTcs = new TaskCompletionSource<(string, DateTimeOffset)>(TaskCreationOptions.RunContinuationsAsynchronously);
+            info.AzureTokenFetcher = _ => tokenTcs.Task;
+            factory.Setup(connectionFactory => connectionFactory.CreateSqlConnection(It.IsAny<string>(), "async-fresh-token", null))
+                .Returns(metadataConnection.Object);
+
+            Task<bool> changeTask = service.ChangeConnectionDatabaseContextAsync(info.OwnerUri, NewDatabase);
+
+            // Must yield while awaiting the token fetcher rather than blocking synchronously
+            Assert.That(changeTask.IsCompleted, Is.False);
+
+            tokenTcs.SetResult(("async-fresh-token", DateTimeOffset.UtcNow.AddHours(1)));
+            bool changed = await changeTask;
+
+            Assert.That(changed, Is.True);
+            Assert.That(notification.ServerInfo.DatabaseServiceTier, Is.EqualTo("Premium"));
+            metadataConnection.Verify(connection => connection.OpenAsync(It.IsAny<System.Threading.CancellationToken>()), Times.Once());
+            metadataConnection.Verify(connection => connection.Open(), Times.Never());
+        }
+
         private static Mock<DbConnection> CreateMetadataConnection()
         {
             var connection = new Mock<DbConnection>();
             ConnectionState state = ConnectionState.Closed;
             connection.SetupGet(value => value.State).Returns(() => state);
             connection.Setup(value => value.Open()).Callback(() => state = ConnectionState.Open);
+            connection.Setup(value => value.OpenAsync(It.IsAny<System.Threading.CancellationToken>()))
+                .Callback(() => state = ConnectionState.Open)
+                .Returns(Task.CompletedTask);
             return connection;
         }
     }
