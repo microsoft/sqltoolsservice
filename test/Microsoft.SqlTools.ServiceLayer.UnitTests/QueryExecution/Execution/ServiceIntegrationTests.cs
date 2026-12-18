@@ -237,6 +237,58 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.QueryExecution.Execution
             Assert.That(result.IsSqlCmdMode, Is.True);
         }
 
+        [Test]
+        public async Task ExecuteRequestWithMissingSqlCmdIncludeFileReportsError()
+        {
+            // vscode-mssql#23016: a missing :r file used to stop the script without any message.
+            string missingFile = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"{Guid.NewGuid()}.sql");
+            var queryService = GetPrimedServiceWithScriptFile($"SELECT 1\r\nGO\r\n:r \"{missingFile}\"\r\nGO\r\nSELECT 2");
+
+            bool queryCreated = false;
+            string createError = null;
+            await queryService.InterServiceExecuteQuery(
+                CreateSqlCmdQueryParams(SqlCmdMode.On),
+                null,
+                new EventFlowValidator<ExecuteRequestResult>().Complete().Object,
+                q =>
+                {
+                    queryCreated = true;
+                    return Task.FromResult(false);
+                },
+                message =>
+                {
+                    createError = message;
+                    return Task.CompletedTask;
+                },
+                null,
+                null);
+
+            Assert.That(queryCreated, Is.False, "Nothing in the script should run when an included file is missing");
+            Assert.That(createError, Does.Contain(missingFile), "The error should name the missing file");
+        }
+
+        [Test]
+        public async Task ExecuteRequestWithSqlCmdIncludeFileRunsIncludedText()
+        {
+            string includedFile = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"{Guid.NewGuid()}.sql");
+            System.IO.File.WriteAllText(includedFile, "SELECT 'from included file'");
+            try
+            {
+                var queryService = GetPrimedServiceWithScriptFile($":r \"{includedFile}\"\r\nGO\r\nSELECT 1");
+
+                CapturedQueryInfo capturedQuery = await CaptureCreatedQueryAsync(queryService, CreateSqlCmdQueryParams(SqlCmdMode.On));
+
+                Assert.That(capturedQuery, Is.Not.Null);
+                Assert.That(capturedQuery.BatchTexts.Length, Is.EqualTo(2));
+                StringAssert.Contains("SELECT 'from included file'", capturedQuery.BatchTexts[0]);
+                StringAssert.Contains("SELECT 1", capturedQuery.BatchTexts[1]);
+            }
+            finally
+            {
+                System.IO.File.Delete(includedFile);
+            }
+        }
+
         [TestCase("off", SqlCmdMode.Off)]
         [TestCase("on", SqlCmdMode.On)]
         [TestCase("auto", SqlCmdMode.Auto)]
