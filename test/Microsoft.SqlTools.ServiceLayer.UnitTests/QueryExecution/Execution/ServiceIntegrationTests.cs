@@ -242,7 +242,7 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.QueryExecution.Execution
         {
             // vscode-mssql#23016: a missing :r file used to stop the script without any message.
             string missingFile = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"{Guid.NewGuid()}.sql");
-            var queryService = GetPrimedServiceWithScriptFile($":r {missingFile}\r\nGO\r\nSELECT 1");
+            var queryService = GetPrimedServiceWithScriptFile($"SELECT 1\r\nGO\r\n:r {missingFile}\r\nGO\r\nSELECT 2");
 
             bool queryCreated = false;
             string createError = null;
