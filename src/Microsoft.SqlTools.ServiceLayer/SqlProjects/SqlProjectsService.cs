@@ -9,6 +9,7 @@ using System.Collections.Generic;
 using System.Collections.Concurrent;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Xml.Linq;
 using Microsoft.SqlServer.Dac.CodeAnalysis;
@@ -301,6 +302,14 @@ namespace Microsoft.SqlTools.ServiceLayer.SqlProjects
             {
                 // Load the full project once, rather than properties-only followed by a reload for the items
                 SqlProject project = host.GetProject();
+                string[] sqlObjectScripts = project.SqlObjectScripts.Select(x => x.Path).ToArray();
+                string[] preDeploymentScripts = project.PreDeployScripts.Select(x => x.Path).ToArray();
+                string[] postDeploymentScripts = project.PostDeployScripts.Select(x => x.Path).ToArray();
+                (string[] noneItems, string[] folders) = ExpandNoneItemGlobs(
+                    Path.GetDirectoryName(requestParams.ProjectUri)!,
+                    project.NoneItems.Select(x => x.Path),
+                    project.Folders.Select(x => x.Path),
+                    sqlObjectScripts.Concat(preDeploymentScripts).Concat(postDeploymentScripts));
 
                 return new GetProjectModelResult()
                 {
@@ -310,11 +319,11 @@ namespace Microsoft.SqlTools.ServiceLayer.SqlProjects
                     IsCrossPlatformCompatible = project.CrossPlatformCompatible,
                     SqlCmdVariables = project.SqlCmdVariables.ToArray(),
                     DatabaseReferences = BuildDatabaseReferencesResult(project),
-                    SqlObjectScripts = project.SqlObjectScripts.Select(x => x.Path).ToArray(),
-                    PreDeploymentScripts = project.PreDeployScripts.Select(x => x.Path).ToArray(),
-                    PostDeploymentScripts = project.PostDeployScripts.Select(x => x.Path).ToArray(),
-                    NoneItems = project.NoneItems.Select(x => x.Path).Where(p => !IsGlobPattern(p)).ToArray(),
-                    Folders = project.Folders.Select(x => x.Path).ToArray()
+                    SqlObjectScripts = sqlObjectScripts,
+                    PreDeploymentScripts = preDeploymentScripts,
+                    PostDeploymentScripts = postDeploymentScripts,
+                    NoneItems = noneItems,
+                    Folders = folders
                 };
             }, requestContext);
         }
@@ -639,7 +648,20 @@ namespace Microsoft.SqlTools.ServiceLayer.SqlProjects
 
         internal async Task HandleDeleteNoneItemRequest(SqlProjectScriptParams requestParams, RequestContext<ResultStatus> requestContext)
         {
-            await RunWithProject(requestParams.ProjectUri, host => host.GetProject().NoneItems.Delete(requestParams.Path), requestContext);
+            await RunWithProject(requestParams.ProjectUri, host =>
+            {
+                SqlProject project = host.GetProject();
+                string projectFolder = Path.GetDirectoryName(requestParams.ProjectUri)!;
+                if (IsOnlyInNoneItemGlob(projectFolder, project.NoneItems.Select(x => x.Path), requestParams.Path))
+                {
+                    // The .sqlproj has no entry to remove: the item is there because a pattern matches the file,
+                    // so deleting the file removes it from the project, as it does for an item listed by name.
+                    File.Delete(Path.Combine(new[] { projectFolder }.Concat(requestParams.Path.Split('\\', '/')).ToArray()));
+                    return;
+                }
+
+                project.NoneItems.Delete(requestParams.Path);
+            }, requestContext);
         }
 
         internal async Task HandleExcludeNoneItemRequest(SqlProjectScriptParams requestParams, RequestContext<ResultStatus> requestContext)
@@ -951,11 +973,172 @@ namespace Microsoft.SqlTools.ServiceLayer.SqlProjects
         }
 
         /// <summary>
-        /// MSBuild item globs can contain *, ?, or character classes like [abc]
+        /// The MSBuild wildcards: * and ? (** is two *). MSBuild has no other wildcard, so a '[' is
+        /// part of a file or folder name (e.g. a folder named "[Archive]").
         /// </summary>
-        private static readonly SearchValues<char> GlobCharacters = SearchValues.Create("*?[");
+        private static readonly SearchValues<char> WildcardCharacters = SearchValues.Create("*?");
 
-        private static bool IsGlobPattern(string path) => path.AsSpan().ContainsAny(GlobCharacters);
+        private static bool IsGlobPattern(string path) => path.AsSpan().ContainsAny(WildcardCharacters);
+
+        /// <summary>
+        /// None items that the project model lists only for the files they match: patterns, and names with a '['.
+        /// The model has always left None items with a '[' out as patterns. MSBuild reads a '[' literally, so such an
+        /// item is the one file it names, and it's listed when that file exists.
+        /// </summary>
+        private static readonly SearchValues<char> MatchedNoneItemCharacters = SearchValues.Create("*?[");
+
+        private static bool IsListedByMatch(string noneItem) => noneItem.AsSpan().ContainsAny(MatchedNoneItemCharacters);
+
+        /// <summary>
+        /// DacFx.Projects returns a None item such as &lt;None Include="Scripts\**\*.sql" /&gt; as the pattern itself,
+        /// and lists "Scripts\**" as a folder. MSBuild includes the files that the pattern matches, so return those
+        /// files and their folders instead, and never a pattern (microsoft/vscode-mssql#23320).
+        /// </summary>
+        /// <param name="projectFolder">Folder of the .sqlproj</param>
+        /// <param name="noneItems">None items as DacFx.Projects returns them, patterns included</param>
+        /// <param name="folders">Folders as DacFx.Projects returns them</param>
+        /// <param name="otherScripts">Scripts the project already lists as another kind of item</param>
+        /// <returns>None items and folders, with patterns replaced by the files they match</returns>
+        internal static (string[] NoneItems, string[] Folders) ExpandNoneItemGlobs(string projectFolder, IEnumerable<string> noneItems, IEnumerable<string> folders, IEnumerable<string> otherScripts)
+        {
+            StringComparer pathComparer = OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+            var listed = new HashSet<string>(otherScripts, pathComparer);
+            var expandedNoneItems = new List<string>();
+            var expandedFolders = new List<string>();
+
+            string[] items = noneItems.ToArray();
+            foreach (string item in items.Where(item => !IsListedByMatch(item)))
+            {
+                expandedNoneItems.Add(item);
+            }
+
+            listed.UnionWith(expandedNoneItems);
+            foreach (string pattern in items.Where(IsListedByMatch))
+            {
+                foreach (string file in ExpandItemGlob(projectFolder, pattern))
+                {
+                    // MSBuild can include a file more than once, or as a script too; show it once
+                    if (listed.Add(file))
+                    {
+                        expandedNoneItems.Add(file);
+                    }
+                }
+            }
+
+            var folderSet = new HashSet<string>(pathComparer);
+            foreach (string folder in folders.Where(folder => !IsGlobPattern(folder)))
+            {
+                if (folderSet.Add(folder))
+                {
+                    expandedFolders.Add(folder);
+                }
+            }
+
+            // The project tree needs every parent folder of an item
+            foreach (string item in expandedNoneItems)
+            {
+                for (int separator = item.IndexOf('\\'); separator > 0; separator = item.IndexOf('\\', separator + 1))
+                {
+                    string folder = item.Substring(0, separator);
+                    if (!folder.StartsWith("..", StringComparison.Ordinal) && folderSet.Add(folder))
+                    {
+                        expandedFolders.Add(folder);
+                    }
+                }
+            }
+
+            return (expandedNoneItems.ToArray(), expandedFolders.ToArray());
+        }
+
+        /// <summary>
+        /// Whether a None item is in the project only because a pattern such as Scripts\**\*.sql matches it
+        /// </summary>
+        internal static bool IsOnlyInNoneItemGlob(string projectFolder, IEnumerable<string> noneItems, string path)
+        {
+            StringComparer pathComparer = OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+            string normalizedPath = path.Replace('/', '\\');
+            string[] items = noneItems.ToArray();
+            return !items.Any(item => !IsGlobPattern(item) && pathComparer.Equals(item.Replace('/', '\\'), normalizedPath))
+                && items.Where(IsGlobPattern).Any(pattern => ExpandItemGlob(projectFolder, pattern).Contains(normalizedPath, pathComparer));
+        }
+
+        /// <summary>
+        /// Lists the files under the project folder that an MSBuild item pattern matches: * and ? match within a
+        /// file or folder name, and ** matches any number of folders. Returns project-relative paths with \.
+        /// Patterns outside the project folder match nothing, since the project tree doesn't show external items.
+        /// </summary>
+        internal static IEnumerable<string> ExpandItemGlob(string projectFolder, string pattern)
+        {
+            string[] segments = pattern.Replace('/', '\\').Split('\\', StringSplitOptions.RemoveEmptyEntries);
+            if (segments.Length == 0 || Path.IsPathRooted(pattern) || pattern.StartsWith('\\') || pattern.StartsWith('/')
+                || segments.Any(segment => segment == ".."))
+            {
+                return Enumerable.Empty<string>();
+            }
+
+            int firstWildcard = Array.FindIndex(segments, segment => segment.AsSpan().ContainsAny(WildcardCharacters));
+            if (firstWildcard < 0)
+            {
+                // No wildcard (for example a '[' in a file name): the item is that one file
+                string literal = string.Join('\\', segments);
+                return File.Exists(Path.Combine(projectFolder, Path.Combine(segments))) ? new[] { literal } : Enumerable.Empty<string>();
+            }
+
+            string baseFolder = string.Join('\\', segments.Take(firstWildcard));
+            string baseDirectory = Path.Combine(new[] { projectFolder }.Concat(segments.Take(firstWildcard)).ToArray());
+            if (!Directory.Exists(baseDirectory))
+            {
+                return Enumerable.Empty<string>();
+            }
+
+            string[] wildcardSegments = segments.Skip(firstWildcard).ToArray();
+            Regex matcher = BuildItemGlobRegex(wildcardSegments);
+            // Without a ** segment, a match is exactly as many folders deep as the pattern has folder segments,
+            // so don't look any deeper. Hidden and system files and folders (such as .git) are skipped, as the
+            // project tree doesn't show them.
+            bool anyDepth = wildcardSegments.Any(segment => segment == "**");
+            var options = new EnumerationOptions()
+            {
+                RecurseSubdirectories = anyDepth || wildcardSegments.Length > 1,
+                MaxRecursionDepth = anyDepth ? int.MaxValue : wildcardSegments.Length - 1,
+                IgnoreInaccessible = true,
+            };
+
+            return Directory.EnumerateFiles(baseDirectory, "*", options)
+                .Select(file => Path.GetRelativePath(baseDirectory, file).Replace(Path.DirectorySeparatorChar, '\\'))
+                .Where(relativePath => matcher.IsMatch(relativePath))
+                .Select(relativePath => baseFolder.Length == 0 ? relativePath : baseFolder + '\\' + relativePath)
+                .OrderBy(path => path, StringComparer.Ordinal)
+                .ToArray();
+        }
+
+        private static Regex BuildItemGlobRegex(string[] segments)
+        {
+            var regex = new System.Text.StringBuilder("^");
+            for (int i = 0; i < segments.Length; i++)
+            {
+                bool last = i == segments.Length - 1;
+                if (segments[i] == "**")
+                {
+                    // Any number of folders, or any file at any depth when it ends the pattern
+                    regex.Append(last ? ".*" : @"(?:[^\\]+\\)*");
+                    continue;
+                }
+
+                // As a file name, MSBuild reads *.* as every file, including names without a dot
+                // (FileMatcher.IsAllFilesWildcard). Anything else with a dot, such as a*.*, needs the dot.
+                string segment = last && segments[i] == "*.*" ? "*" : segments[i];
+                regex.Append(Regex.Escape(segment).Replace(@"\*", @"[^\\]*").Replace(@"\?", @"[^\\]"));
+                if (!last)
+                {
+                    regex.Append(@"\\");
+                }
+            }
+
+            regex.Append('$');
+            RegexOptions options = RegexOptions.CultureInvariant | (OperatingSystem.IsLinux() ? RegexOptions.None : RegexOptions.IgnoreCase);
+            return new Regex(regex.ToString(), options);
+        }
 
         /// <summary>
         /// Top-level files only, including hidden ones, matching .sqlproj in any case (e.g. Db.SQLPROJ)

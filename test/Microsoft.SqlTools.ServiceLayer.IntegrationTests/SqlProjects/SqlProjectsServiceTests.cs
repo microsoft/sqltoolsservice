@@ -1473,7 +1473,9 @@ namespace Microsoft.SqlTools.ServiceLayer.IntegrationTests.SqlProjects
             project.SqlCmdVariables.Add(new SqlCmdVariable("OtherDb", "OtherDbDefaultValue", "OtherDbValue"));
             project.DatabaseReferences.Add(new DacpacReference("OtherDatabaseDacpac.dacpac", suppressMissingDependencies: true));
 
-            // Add a globbed None item directly to the .sqlproj; the model should only return literal paths
+            // Add a globbed None item directly to the .sqlproj; the model should return the files it matches, never the pattern
+            Directory.CreateDirectory(Path.Join(projectDir, "Config"));
+            await File.WriteAllTextAsync(Path.Join(projectDir, "Config", "App.json"), "{}");
             XDocument projectXml = XDocument.Load(projectUri);
             XNamespace ns = projectXml.Root!.Name.Namespace;
             projectXml.Root.Add(new XElement(ns + "ItemGroup", new XElement(ns + "None", new XAttribute("Include", @"Config\*.json"))));
@@ -1495,8 +1497,9 @@ namespace Microsoft.SqlTools.ServiceLayer.IntegrationTests.SqlProjects
             CollectionAssert.AreEquivalent(new[] { "PreDeploy.sql" }, model.PreDeploymentScripts, "Pre-deployment scripts");
             CollectionAssert.AreEquivalent(new[] { "PostDeploy.sql" }, model.PostDeploymentScripts, "Post-deployment scripts");
             Assert.IsTrue(service.Projects[projectUri].NoneItems.Any(item => item.Path.Contains('*')), "The project itself should list the globbed None item");
-            CollectionAssert.AreEquivalent(new[] { "Settings.json" }, model.NoneItems, "None items should leave out glob patterns");
+            CollectionAssert.AreEquivalent(new[] { "Settings.json", @"Config\App.json" }, model.NoneItems, "None items should list the files a glob pattern matches, not the pattern");
             CollectionAssert.Contains(model.Folders, "Tables", "Folders");
+            CollectionAssert.Contains(model.Folders, "Config", "Folders should include the folder of a file a glob pattern matches");
             Assert.AreEqual("OtherDb", model.SqlCmdVariables.Single().VarName, "SQLCMD variables");
             Assert.AreEqual("OtherDatabaseDacpac.dacpac", model.DatabaseReferences.DacpacReferences.Single().DacpacPath, "Dacpac references");
             Assert.AreEqual(0, model.DatabaseReferences.SystemDatabaseReferences.Length, "System database references");
