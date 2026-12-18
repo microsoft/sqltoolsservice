@@ -250,10 +250,11 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData
             ThrowIfNotInitialized();
 
             Validate.IsNotNull(nameof(connection), connection);
-            StartCommit(() => Task.FromResult(connection), successHandler, errorHandler);
+            StartCommit(_ => Task.FromResult(connection), successHandler, errorHandler);
         }
 
-        internal void StartCommit(Connector connector, Func<Task> successHandler, Func<Exception, Task> errorHandler)
+        internal void StartCommit(Func<CancellationToken, Task<DbConnection>> connector,
+            Func<Task> successHandler, Func<Exception, Task> errorHandler)
         {
             ThrowIfNotInitialized();
             Validate.IsNotNull(nameof(connector), connector);
@@ -639,7 +640,7 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData
         }
 
         private async Task CommitEditsInternal(
-            Connector connector,
+            Func<CancellationToken, Task<DbConnection>> connector,
             Func<Task> successHandler,
             Func<Exception, Task> errorHandler,
             CancellationTokenSource cts)
@@ -650,7 +651,8 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData
                 // Publish the commit task and release the session lock before invoking the connector.
                 await Task.Yield();
                 cancellationToken.ThrowIfCancellationRequested();
-                DbConnection connection = await connector().WaitAsync(cancellationToken);
+                // Wait for the provider to finish unwinding before a retry can reuse the connection.
+                DbConnection connection = await connector(cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
 
                 // @TODO: Add support for transactional commits

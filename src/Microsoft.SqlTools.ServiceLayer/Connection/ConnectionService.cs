@@ -436,8 +436,12 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
         /// <summary>
         /// Open a connection with the specified ConnectParams
         /// </summary>
-        public virtual async Task<ConnectionCompleteParams> Connect(ConnectParams connectionParams)
+        public virtual Task<ConnectionCompleteParams> Connect(ConnectParams connectionParams)
+            => Connect(connectionParams, CancellationToken.None);
+
+        private async Task<ConnectionCompleteParams> Connect(ConnectParams connectionParams, CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             // Validate parameters
             ConnectionCompleteParams validationResults = ValidateConnectParams(connectionParams);
             if (validationResults != null)
@@ -473,7 +477,8 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
             }
 
             // Try to open a connection with the given ConnectParams
-            ConnectionCompleteParams? response = await this.TryOpenConnection(connectionInfo, connectionParams);
+            ConnectionCompleteParams? response = await this.TryOpenConnection(connectionInfo, connectionParams, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             if (response != null)
             {
                 return response;
@@ -854,7 +859,8 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
         /// Tries to create and open a connection with the given ConnectParams.
         /// </summary>
         /// <returns>null upon success, a ConnectionCompleteParams detailing the error upon failure</returns>
-        private async Task<ConnectionCompleteParams> TryOpenConnection(ConnectionInfo connectionInfo, ConnectParams connectionParams)
+        private async Task<ConnectionCompleteParams> TryOpenConnection(ConnectionInfo connectionInfo, ConnectParams connectionParams,
+            CancellationToken cancellationToken)
         {
             CancellationTokenSource source = null;
             DbConnection connection = null;
@@ -894,7 +900,9 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
                 connectionInfo.AddConnection(connectionParams.Type, connection);
 
                 // Add a cancellation token source so that the connection OpenAsync() can be cancelled
-                source = new CancellationTokenSource();
+                source = cancellationToken.CanBeCanceled
+                    ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)
+                    : new CancellationTokenSource();
                 // Locking here to perform two operations as one atomic operation
                 lock (cancellationTokenSourceLock)
                 {
@@ -969,8 +977,13 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
         /// This should be removed once the core issue is resolved and clone works as expected
         /// </param>
         /// <returns>A DB connection for the connection type requested</returns>
-        public virtual async Task<DbConnection> GetOrOpenConnection(string ownerUri, string connectionType, bool alwaysPersistSecurity = false)
+        public virtual Task<DbConnection> GetOrOpenConnection(string ownerUri, string connectionType, bool alwaysPersistSecurity = false)
+            => GetOrOpenConnection(ownerUri, connectionType, alwaysPersistSecurity, CancellationToken.None);
+
+        internal async Task<DbConnection> GetOrOpenConnection(string ownerUri, string connectionType,
+            bool alwaysPersistSecurity, CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             Validate.IsNotNullOrEmptyString(nameof(ownerUri), ownerUri);
             Validate.IsNotNullOrEmptyString(nameof(connectionType), connectionType);
 
@@ -999,17 +1012,17 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
                 // Try to get the DbConnection and create if it doesn't already exist
                 if (!connectionInfo.TryGetConnection(connectionType, out connection) && ConnectionType.Default != connectionType)
                 {
-                    connection = await TryOpenConnectionForConnectionType(ownerUri, connectionType, alwaysPersistSecurity, connectionInfo);
+                    connection = await TryOpenConnectionForConnectionType(ownerUri, connectionType, alwaysPersistSecurity, connectionInfo, cancellationToken);
                 }
             }
 
-            await VerifyConnectionOpenAsync(connection);
+            await VerifyConnectionOpenAsync(connection, cancellationToken);
 
             return connection;
         }
 
         private async Task<DbConnection> TryOpenConnectionForConnectionType(string ownerUri, string connectionType,
-            bool alwaysPersistSecurity, ConnectionInfo connectionInfo)
+            bool alwaysPersistSecurity, ConnectionInfo connectionInfo, CancellationToken cancellationToken)
         {
             // If the DbConnection does not exist and is not the default connection, create one.
             // We can't create the default (initial) connection here because we won't have a ConnectionDetails
@@ -1027,7 +1040,14 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
             };
             try
             {
-                await Connect(connectParams);
+                if (cancellationToken.CanBeCanceled)
+                {
+                    await Connect(connectParams, cancellationToken);
+                }
+                else
+                {
+                    await Connect(connectParams);
+                }
             }
             finally
             {

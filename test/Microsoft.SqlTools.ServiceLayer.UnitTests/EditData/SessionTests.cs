@@ -14,6 +14,7 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Data.SqlClient;
 using Microsoft.SqlTools.ServiceLayer.Connection;
 using Microsoft.SqlTools.ServiceLayer.EditData;
 using Microsoft.SqlTools.ServiceLayer.EditData.Contracts;
@@ -22,6 +23,7 @@ using Microsoft.SqlTools.ServiceLayer.QueryExecution;
 using Microsoft.SqlTools.ServiceLayer.QueryExecution.Contracts;
 using Microsoft.SqlTools.ServiceLayer.SqlContext;
 using Microsoft.SqlTools.ServiceLayer.Test.Common;
+using Microsoft.SqlTools.ServiceLayer.Test.Common.RequestContextMocking;
 using Microsoft.SqlTools.ServiceLayer.UnitTests.Utility;
 using Moq;
 using NUnit.Framework;
@@ -1294,39 +1296,75 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.EditData
         }
 
         [Test]
-        public async Task CancelWhileOpeningConnectionDoesNotExecuteEdits([Values] bool close)
+        public async Task CancelWhileOpeningConnectionWaitsForProviderBeforeRetry([Values] bool close, [Values] bool cached)
         {
             EditSession session = await GetBasicSession();
             var edit = new Mock<RowEditBase> { CallBase = true };
+            edit.Setup(e => e.GetCommand(It.IsAny<DbConnection>())).Returns(() => new TestSqlCommand(null));
             session.EditCache[0] = edit.Object;
             var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var pending = new TaskCompletionSource<DbConnection>(TaskCreationOptions.RunContinuationsAsynchronously);
-            Exception failure = null;
-            session.StartCommit(() =>
+            var cancelled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var connection = new Mock<DbConnection>();
+            connection.Setup(c => c.OpenAsync(It.IsAny<CancellationToken>())).Returns(async (CancellationToken token) =>
             {
+                using var registration = token.Register(() => cancelled.TrySetResult(true));
                 started.SetResult(true);
-                return pending.Task;
-            }, () => Task.CompletedTask, ex =>
-            {
-                failure = ex;
-                return Task.CompletedTask;
+                await release.Task;
+                token.ThrowIfCancellationRequested();
             });
-
-            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            if (close)
+            var factory = new Mock<ISqlConnectionFactory>();
+            factory.Setup(f => f.CreateSqlConnection(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<SqlRetryLogicBaseProvider>()))
+                .Returns(connection.Object);
+            var connections = new ConnectionService(factory.Object);
+            var info = new ConnectionInfo(factory.Object, Common.OwnerUri, TestObjects.GetTestConnectionDetails());
+            info.AddConnection(ConnectionType.Default, new TestSqlConnection());
+            if (cached)
             {
-                session.Close();
+                info.AddConnection(ConnectionType.Edit, connection.Object);
             }
-            else
+            connections.OwnerToConnectionMap[Common.OwnerUri] = info;
+            var service = new EditDataService(null, connections, null);
+            service.ActiveSessions[Common.OwnerUri] = session;
+            var request = new EditCommitParams { OwnerUri = Common.OwnerUri };
+            var response = new EventFlowValidator<EditCommitResult>().AddStandardErrorValidation().Complete();
+            await service.HandleCommitRequest(request, response.Object);
+
+            try
             {
-                session.CancelCommit();
+                await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                if (close)
+                {
+                    session.Close();
+                }
+                else
+                {
+                    session.CancelCommit();
+                }
+                await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.That(session.CommitTask.IsCompleted, Is.False);
+                Assert.Throws<InvalidOperationException>(() =>
+                    session.CommitEdits(connection.Object, () => Task.CompletedTask, _ => Task.CompletedTask));
+            }
+            finally
+            {
+                release.TrySetResult(true);
             }
             await session.CommitTask.WaitAsync(TimeSpan.FromSeconds(5));
-            using var connection = new TestSqlConnection();
-            pending.SetResult(connection);
-            Assert.That(failure, Is.InstanceOf<OperationCanceledException>());
+            response.Validate();
             Assert.That(session.EditCache, Is.Not.Empty);
             edit.Verify(e => e.GetCommand(It.IsAny<DbConnection>()), Times.Never);
+            connection.Verify(c => c.OpenAsync(It.IsAny<CancellationToken>()), Times.Once);
+
+            if (!close)
+            {
+                connection.Setup(c => c.OpenAsync(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+                var retry = new EventFlowValidator<EditCommitResult>().AddResultValidation(Assert.NotNull).Complete();
+                await service.HandleCommitRequest(request, retry.Object);
+                await session.CommitTask.WaitAsync(TimeSpan.FromSeconds(5));
+                retry.Validate();
+                edit.Verify(e => e.GetCommand(connection.Object), Times.Once);
+            }
         }
 
         [Test]
