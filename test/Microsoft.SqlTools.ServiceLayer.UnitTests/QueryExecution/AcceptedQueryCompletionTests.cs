@@ -75,6 +75,33 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.QueryExecution
         }
 
         [Test]
+        public async Task TerminalEventAllowsImmediateDisposal()
+        {
+            using var service = Common.GetPrimedExecutionService(Common.StandardTestDataSet, true, false, false,
+                Common.GetPrimedWorkspaceService(Constants.StandardQuery));
+            var request = new ExecuteDocumentSelectionParams { QuerySelection = Common.WholeDocument, OwnerUri = Constants.OwnerUri };
+            Task disposal = null;
+            bool disposed = false;
+            var context = RequestContextMocks.Create<ExecuteRequestResult>(null)
+                .AddEventHandling(QueryCompleteEvent.Type, (_, _) =>
+                {
+                    disposal = service.InterServiceDisposeQuery(Constants.OwnerUri, () =>
+                    {
+                        disposed = true;
+                        return Task.CompletedTask;
+                    }, _ => Task.CompletedTask);
+                });
+
+            await service.HandleExecuteRequest(request, context.Object);
+            await service.WorkTask;
+            await WaitUntil(() => disposal != null);
+            Assert.That(disposal, Is.Not.Null);
+            await disposal;
+            Assert.That(disposed, Is.True);
+            Assert.That(service.ActiveQueries, Is.Empty);
+        }
+
+        [Test]
         public async Task AcceptedQueryAlwaysCompletesEvenWhenPostAcceptStepFails()
         {
             ConnectionInfo ci = Common.CreateConnectedConnectionInfo(Common.StandardTestDataSet, false, false);

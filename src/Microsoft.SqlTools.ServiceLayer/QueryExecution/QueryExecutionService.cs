@@ -822,10 +822,6 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
             {
                 await FailQueryBeforeExecution(executeParams.OwnerUri, newQuery, queryEventSender, queryFailureFunc, e);
             }
-            finally
-            {
-                newQuery.IsPreparing = false;
-            }
         }
 
         /// <summary>
@@ -836,6 +832,7 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
             Exception error)
         {
             Logger.Information($"Query:'{ownerUri}' was cancelled before execution started: {error.Message}");
+            await query.FinishExecutionAsync();
 
             try
             {
@@ -871,6 +868,7 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
         {
             Logger.Error($"Query:'{ownerUri}' failed before execution could start: {error}");
             query.MarkErroredBeforeExecution();
+            await query.FinishExecutionAsync();
 
             try
             {
@@ -1543,7 +1541,7 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
                 executeParams.GetFullColumnSchema,
                 applyExecutionSettings,
                 queryExecutionInfo.ExecutionSelection,
-                executeParams.SqlCmdMode) { IsPreparing = true };
+                executeParams.SqlCmdMode) { IsBusy = true };
 
             if (!ActiveQueries.TryAdd(executeParams.OwnerUri, newQuery))
             {

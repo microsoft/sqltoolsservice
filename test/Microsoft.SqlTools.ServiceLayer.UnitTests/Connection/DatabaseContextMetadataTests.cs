@@ -214,6 +214,34 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Connection
         }
 
         [Test]
+        public async Task CancelledQueryReconcilesUseWithoutMetadataIo([Values] bool cancelBeforeCleanup)
+        {
+            using var cts = new CancellationTokenSource();
+            var edit = new Mock<DbConnection>();
+            edit.SetupGet(c => c.State).Returns(ConnectionState.Open);
+            edit.SetupGet(c => c.Database).Returns(info.ConnectionDetails.DatabaseName);
+            edit.Setup(c => c.ChangeDatabaseAsync(NewDatabase, cts.Token)).Returns(() =>
+            {
+                cts.Cancel();
+                return Task.FromCanceled(cts.Token);
+            });
+            info.AddConnection(ConnectionType.Edit, edit.Object);
+            if (cancelBeforeCleanup)
+            {
+                cts.Cancel();
+            }
+
+            await service.UpdateDatabaseContextAfterQueryAsync(info, NewDatabase, cts.Token);
+
+            edit.Verify(c => c.ChangeDatabaseAsync(NewDatabase, cts.Token), cancelBeforeCleanup ? Times.Never() : Times.Once());
+            Assert.That(info.HasConnectionType(ConnectionType.Edit), Is.False);
+            Assert.That(info.ConnectionDetails.DatabaseName, Is.EqualTo(NewDatabase));
+            Assert.That(notification.Connection.DatabaseName, Is.EqualTo(NewDatabase));
+            serviceHost.Verify(host => host.SendEvent(ConnectionChangedNotification.Type, It.IsAny<ConnectionChangedParams>()), Times.Once);
+            factory.VerifyNoOtherCalls();
+        }
+
+        [Test]
         public async Task FailedSecondarySwitchKeepsDefaultDatabaseAndEvictsStaleConnection()
         {
             var edit = new Mock<DbConnection>();

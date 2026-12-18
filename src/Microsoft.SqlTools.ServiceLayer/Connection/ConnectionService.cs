@@ -1811,6 +1811,27 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
             await requestContext.SendResult(await ChangeConnectionDatabaseContextAsync(changeDatabaseParams.OwnerUri, changeDatabaseParams.NewDatabase, true));
         }
 
+        internal async Task UpdateDatabaseContextAfterQueryAsync(ConnectionInfo info, string databaseName, CancellationToken cancellationToken)
+        {
+            if (!TryFindConnection(info.OwnerUri, out var current) || current != info)
+            {
+                return;
+            }
+
+            try
+            {
+                await ChangeConnectionDatabaseContextAsync(info.OwnerUri, databaseName, cancellationToken: cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // USE may have completed before cancellation, even if we never entered the context gate.
+                if (TryFindConnection(info.OwnerUri, out current) && current == info)
+                {
+                    await ReconcileDatabaseContextAsync(info, info.ConnectionDetails.DatabaseName);
+                }
+            }
+        }
+
         /// <summary>
         /// Asynchronously changes the database context of a connection without blocking on token acquisition or connection open.
         /// </summary>
@@ -1838,6 +1859,7 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
                     // its context before touching secondary sessions, which can fail independently.
                     foreach (string key in info.AllConnectionTypes.OrderByDescending(key => key == ConnectionType.Default))
                     {
+                        cancellationToken.ThrowIfCancellationRequested();
                         info.TryGetConnection(key, out DbConnection conn);
 
                         if (key != ConnectionType.Default && conn != null && conn.State != ConnectionState.Open)
