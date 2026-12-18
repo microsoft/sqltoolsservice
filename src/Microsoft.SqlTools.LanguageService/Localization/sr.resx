@@ -246,7 +246,7 @@
     <comment></comment>
   </data>
   <data name="RenameAmbiguousColumn" xml:space="preserve">
-    <value>More than one table has a column with this name, and a file that this rename would change uses more than one of them. The rename could change the wrong table's column, so it wasn't applied.</value>
+    <value>More than one table, view or function has a column with this name, and the rename can't tell which one is meant or would also change another one. Nothing was renamed.</value>
     <comment></comment>
   </data>
   <data name="ParameterizationDetails" xml:space="preserve">

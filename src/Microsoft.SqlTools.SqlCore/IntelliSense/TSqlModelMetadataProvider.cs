@@ -435,11 +435,56 @@ namespace Microsoft.SqlTools.SqlCore.IntelliSense
                 // name first (e.g. "dbo.Table.Column"); if the name is unqualified (e.g. just
                 // "Column"), fall back to every column that shares that final name part so the
                 // referencing files of the intended column are not missed.
+                bool isQualified = qualifiedName.IndexOf('.') > 0;
                 foreach (TSqlObject column in FindColumns(qualifiedName))
+                {
                     CollectReferencingSourceFiles(column, found);
+
+                    // A view or function that selects the column under its own name (SELECT description
+                    // FROM dbo.a) has an output column of that name, which the rename changes too, so the
+                    // files that use that output column change as well.
+                    if (isQualified)
+                    {
+                        foreach (TSqlObject passedOn in GetColumnAndPassThroughs(column).Skip(1))
+                            CollectReferencingSourceFiles(passedOn, found);
+                    }
+                }
             }
 
             return found;
+        }
+
+        /// <summary>
+        /// Returns <paramref name="column"/> followed by the view and function output columns that
+        /// pass it on under the same name, directly (CREATE VIEW v AS SELECT description FROM a) or
+        /// through another such column (CREATE VIEW v2 AS SELECT description FROM v). Renaming the
+        /// column renames all of them, since every identifier with the old name in those views and
+        /// functions is rewritten. An output column with another name (a.description AS details) isn't
+        /// included: it keeps its name.
+        /// </summary>
+        private static List<TSqlObject> GetColumnAndPassThroughs(TSqlObject column)
+        {
+            var result = new List<TSqlObject> { column };
+            if (column.Name?.Parts == null || column.Name.Parts.Count == 0)
+                return result;
+
+            string columnName = column.Name.Parts[column.Name.Parts.Count - 1];
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { string.Join(".", column.Name.Parts) };
+            for (int i = 0; i < result.Count; i++)
+            {
+                foreach (TSqlObject dependent in result[i].GetReferencing(DacQueryScopes.All))
+                {
+                    if (dependent.ObjectType == ModelSchema.Column &&
+                        dependent.Name?.Parts != null && dependent.Name.Parts.Count >= 2 &&
+                        string.Equals(dependent.Name.Parts[dependent.Name.Parts.Count - 1], columnName, StringComparison.OrdinalIgnoreCase) &&
+                        seen.Add(string.Join(".", dependent.Name.Parts)))
+                    {
+                        result.Add(dependent);
+                    }
+                }
+            }
+
+            return result;
         }
 
         /// <summary>
@@ -625,17 +670,21 @@ namespace Microsoft.SqlTools.SqlCore.IntelliSense
         /// "dbo.a.description").
         /// <para>
         /// Several tables can have a column with the same name, and an unqualified lookup would
-        /// match all of them. The column is chosen in this order: the only table column with that
-        /// name in the model; the only one defined in <paramref name="filePath"/>, when the file
-        /// references no other (the cursor is on a <c>CREATE TABLE</c> column); the only one
-        /// referenced by an object defined in <paramref name="filePath"/>, when the file defines
-        /// none (the cursor is in a query on that table).
+        /// match all of them. The column is the only one defined in <paramref name="filePath"/>,
+        /// when the file references no other (the cursor is on a <c>CREATE TABLE</c> column), or the
+        /// only one referenced by an object defined in <paramref name="filePath"/>, when the file
+        /// defines none (the cursor is in a query on that table). A reference to a view or function
+        /// column that passes a table column on under the same name counts as a reference to the
+        /// table column. This holds even when only one table has a column with that name: a file
+        /// that uses none of them, such as a query on a view that only has an output column of that
+        /// name (<c>SELECT 1 AS Id</c>), doesn't name that table's column.
         /// </para>
         /// </summary>
         /// <param name="columnName">The unqualified column name.</param>
         /// <param name="filePath">Path of the project file the name was read from.</param>
         /// <param name="isAmbiguous">
-        /// <c>true</c> when more than one column matches and the file does not single one out.
+        /// <c>true</c> when a table has a column with this name and the file does not single out one
+        /// table's column.
         /// </param>
         /// <returns>The column's full name, or <c>null</c> when no single column matches.</returns>
         public string? ResolveUnqualifiedColumnName(string columnName, string? filePath, out bool isAmbiguous)
@@ -648,44 +697,42 @@ namespace Microsoft.SqlTools.SqlCore.IntelliSense
             if (candidates.Count == 0)
                 return null;
 
-            if (candidates.Count > 1)
+            List<TSqlObject> defined = candidates
+                .Where(c => IsSameFile(GetColumnSourceFile(c), filePath))
+                .ToList();
+            List<TSqlObject> referencedElsewhere = candidates
+                .Except(defined)
+                .Where(c => GetColumnAndPassThroughs(c)
+                    .SelectMany(column => column.GetReferencing(DacQueryScopes.All))
+                    .Any(dep => IsSameFile(dep.GetSourceInformation()?.SourceName, filePath)))
+                .ToList();
+
+            // A file that defines one of the columns and also references another one (e.g. a
+            // foreign key to a same-named column) doesn't say which one the cursor is on.
+            List<TSqlObject> narrowed = defined.Count == 1 && referencedElsewhere.Count == 0
+                ? defined
+                : defined.Count == 0 && referencedElsewhere.Count == 1
+                    ? referencedElsewhere
+                    : new List<TSqlObject>();
+
+            if (narrowed.Count != 1)
             {
-                List<TSqlObject> defined = candidates
-                    .Where(c => IsSameFile(GetColumnSourceFile(c), filePath))
-                    .ToList();
-                List<TSqlObject> referencedElsewhere = candidates
-                    .Except(defined)
-                    .Where(c => c.GetReferencing(DacQueryScopes.All)
-                        .Any(dep => IsSameFile(dep.GetSourceInformation()?.SourceName, filePath)))
-                    .ToList();
-
-                // A file that defines one of the columns and also references another one (e.g. a
-                // foreign key to a same-named column) doesn't say which one the cursor is on.
-                List<TSqlObject> narrowed = defined.Count == 1 && referencedElsewhere.Count == 0
-                    ? defined
-                    : defined.Count == 0 && referencedElsewhere.Count == 1
-                        ? referencedElsewhere
-                        : new List<TSqlObject>();
-
-                if (narrowed.Count != 1)
-                {
-                    isAmbiguous = true;
-                    return null;
-                }
-
-                candidates = narrowed;
+                isAmbiguous = true;
+                return null;
             }
 
-            return string.Join(".", candidates[0].Name.Parts);
+            return string.Join(".", narrowed[0].Name.Parts);
         }
 
         /// <summary>
-        /// Whether any of <paramref name="filePaths"/> defines or references a table column that has
-        /// the same name as the table column <paramref name="columnFullName"/> (e.g.
-        /// "dbo.Customers.CustomerId") but belongs to another table, for example through a foreign
-        /// key to it. Rename rewrites every identifier with the old name in the files it changes, so
-        /// in such a file it would also rename the other table's column, with no refactorlog entry
-        /// for it, and publish would drop and re-create that column.
+        /// Whether any of <paramref name="filePaths"/> defines or references a column that has the
+        /// same name as the table column <paramref name="columnFullName"/> (e.g.
+        /// "dbo.Customers.CustomerId") but isn't renamed with it: another table's column, for
+        /// example through a foreign key to it, or a view, function or table type column that
+        /// doesn't pass this column on (<c>SELECT 1 AS CustomerId</c>). Rename rewrites every
+        /// identifier with the old name in the files it changes, so in such a file it would also
+        /// rename the other column: another table's with no refactorlog entry, so publish would drop
+        /// and re-create it, or a reference to a view's column that keeps its old name.
         /// </summary>
         /// <param name="columnFullName">Full name of the column being renamed.</param>
         /// <param name="filePaths">The files the rename would change.</param>
@@ -699,14 +746,18 @@ namespace Microsoft.SqlTools.SqlCore.IntelliSense
             if (lastDot <= 0 || lastDot == columnFullName.Length - 1)
                 return false;
 
-            List<TSqlObject> sameNamed = GetTableColumnsNamed(columnFullName.Substring(lastDot + 1));
-            bool IsTheColumn(TSqlObject c) =>
-                string.Equals(string.Join(".", c.Name.Parts), columnFullName, StringComparison.OrdinalIgnoreCase);
-            if (!sameNamed.Any(IsTheColumn))
+            string columnName = columnFullName.Substring(lastDot + 1);
+            TSqlObject? column = GetTableColumnsNamed(columnName).FirstOrDefault(c =>
+                string.Equals(string.Join(".", c.Name.Parts), columnFullName, StringComparison.OrdinalIgnoreCase));
+            if (column == null)
                 return false;
 
+            var renamed = new HashSet<string>(
+                GetColumnAndPassThroughs(column).Select(c => string.Join(".", c.Name.Parts)),
+                StringComparer.OrdinalIgnoreCase);
+
             List<string> files = filePaths.Where(f => !string.IsNullOrEmpty(f)).ToList();
-            foreach (TSqlObject other in sameNamed.Where(c => !IsTheColumn(c)))
+            foreach (TSqlObject other in FindColumns(columnName).Where(c => !renamed.Contains(string.Join(".", c.Name.Parts))))
             {
                 if (files.Any(f => IsSameFile(f, GetColumnSourceFile(other))))
                     return true;

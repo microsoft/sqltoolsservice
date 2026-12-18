@@ -2563,6 +2563,129 @@ END
             Assert.That(ambiguous, Is.True);
         }
 
+        // ── Columns that views and functions pass on ─────────────────────────
+        // CREATE VIEW v AS SELECT description FROM dbo.a gives v a "description" column. Renaming
+        // a.description rewrites that SELECT, so v's column is renamed too, and whatever reads it
+        // from v has to change with it.
+
+        private static TSqlModel CreateModelWithPassThroughViews(string dir)
+        {
+            var model = new TSqlModel(SqlServerVersion.Sql160, new TSqlModelOptions());
+            void Add(string file, string script) => model.AddOrUpdateObjects(script, Path.Combine(dir, file), new TSqlObjectOptions());
+            Add("a.sql", "CREATE TABLE dbo.a (id INT NOT NULL PRIMARY KEY, description NVARCHAR(50) NULL);");
+            Add("v.sql", "CREATE VIEW dbo.v AS SELECT id, description FROM dbo.a;");
+            Add("v2.sql", "CREATE VIEW dbo.v2 AS SELECT description FROM dbo.v;");
+            Add("f.sql", "CREATE FUNCTION dbo.f() RETURNS TABLE AS RETURN SELECT description FROM dbo.a;");
+            Add("renamedView.sql", "CREATE VIEW dbo.renamedView AS SELECT a.description AS details FROM dbo.a AS a;");
+            Add("constants.sql", "CREATE VIEW dbo.constants AS SELECT 1 AS id, N'x' AS description;");
+            Add("readV.sql", "CREATE PROCEDURE dbo.readV AS SELECT description FROM dbo.v;");
+            Add("readV2.sql", "CREATE PROCEDURE dbo.readV2 AS SELECT description FROM dbo.v2;");
+            Add("readF.sql", "CREATE PROCEDURE dbo.readF AS SELECT description FROM dbo.f();");
+            Add("readRenamedView.sql", "CREATE PROCEDURE dbo.readRenamedView AS SELECT details FROM dbo.renamedView;");
+            Add("readConstants.sql", "CREATE PROCEDURE dbo.readConstants AS SELECT id, description FROM dbo.constants;");
+            Add("readBoth.sql", "CREATE PROCEDURE dbo.readBoth AS SELECT a.description, c.description FROM dbo.a AS a CROSS JOIN dbo.constants AS c;");
+            return model;
+        }
+
+        [Test]
+        public void GetReferencingFilePaths_ForATableColumn_IncludesFilesThatReadItThroughAViewOrFunction()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            using TSqlModel model = CreateModelWithPassThroughViews(dir);
+            var provider = new TSqlModelMetadataProvider(model, "Main");
+
+            var files = provider.GetReferencingFilePaths("dbo.a.description").Select(Path.GetFileName).ToList();
+
+            Assert.That(files, Is.SupersetOf(new[] { "v.sql", "f.sql", "renamedView.sql", "readBoth.sql" }), "Direct references");
+            Assert.That(files, Is.SupersetOf(new[] { "readV.sql", "v2.sql", "readV2.sql", "readF.sql" }),
+                "Files that read the column through a view or function that passes it on under the same name");
+            Assert.That(files, Has.None.EqualTo("readRenamedView.sql"), "renamedView passes it on as details, which keeps its name");
+            Assert.That(files, Has.None.EqualTo("readConstants.sql"), "constants.description is another column");
+
+            // The views and functions that pass the column on aren't "another" same-named column
+            string[] passThroughFiles = new[] { "a.sql", "v.sql", "v2.sql", "f.sql", "readV.sql", "readV2.sql", "readF.sql" }
+                .Select(f => Path.Combine(dir, f)).ToArray();
+            Assert.That(provider.FilesUseAnotherSameNamedColumn("dbo.a.description", passThroughFiles), Is.False);
+        }
+
+        [Test]
+        public void FilesUseAnotherSameNamedColumn_FindsAViewColumnThatOnlySharesTheName()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            using TSqlModel model = CreateModelWithPassThroughViews(dir);
+            var provider = new TSqlModelMetadataProvider(model, "Main");
+
+            // readBoth reads a.description and constants.description; rewriting "description" there
+            // would leave it reading a constants column that doesn't exist.
+            Assert.That(provider.FilesUseAnotherSameNamedColumn("dbo.a.description",
+                new[] { Path.Combine(dir, "a.sql"), Path.Combine(dir, "readBoth.sql") }), Is.True);
+        }
+
+        [Test]
+        public void ResolveUnqualifiedColumnName_NeedsTheFileToUseTheTableColumnEvenWhenOnlyOneTableHasIt()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            using TSqlModel model = CreateModelWithPassThroughViews(dir);
+            var provider = new TSqlModelMetadataProvider(model, "Main");
+
+            Assert.That(provider.ResolveUnqualifiedColumnName("description", Path.Combine(dir, "a.sql"), out bool ambiguous), Is.EqualTo("dbo.a.description"));
+            Assert.That(ambiguous, Is.False);
+            Assert.That(provider.ResolveUnqualifiedColumnName("description", Path.Combine(dir, "readV2.sql"), out ambiguous), Is.EqualTo("dbo.a.description"),
+                "readV2 reads a.description through v and v2");
+            Assert.That(ambiguous, Is.False);
+
+            // dbo.a is the only table with an id column, but readConstants reads constants.id
+            // (SELECT 1 AS id), which has nothing to do with it.
+            Assert.That(provider.ResolveUnqualifiedColumnName("id", Path.Combine(dir, "readConstants.sql"), out ambiguous), Is.Null);
+            Assert.That(ambiguous, Is.True);
+        }
+
+        [Test]
+        public async Task HandleRenameRequest_Column_AlsoChangesFilesThatReadItThroughAView()
+        {
+            // dbo.CustomerSummary selects c.CustomerId, so renaming dbo.Customers.CustomerId renames the
+            // view's CustomerId column too, and a procedure that reads it from the view must change with it.
+            const string summaryReaderScript =
+                "CREATE PROCEDURE dbo.ListCustomerSummaries\n" +
+                "AS\n" +
+                "    SELECT CustomerId FROM dbo.CustomerSummary;";
+            _project.SqlObjectScripts.Add(
+                new SqlObjectScript(Path.Combine("StoredProcedures", "ListCustomerSummaries.sql")), summaryReaderScript);
+            _model.AddOrUpdateObjects(
+                summaryReaderScript, Path.Combine(_projectDir, "StoredProcedures", "ListCustomerSummaries.sql"), new TSqlObjectOptions());
+            LoadAllFilesIntoWorkspace();
+            string viewUri = GetFileUri("Views/CustomerSummary.sql");
+            string readerUri = GetFileUri("StoredProcedures/ListCustomerSummaries.sql");
+            _workspaceService.Workspace.GetFileBuffer(viewUri, ViewWithAliasScript);
+            _workspaceService.Workspace.GetFileBuffer(readerUri, summaryReaderScript);
+            _langService.InitializeProjectFileContexts(new[] { viewUri, readerUri }, _contextKey, _databaseName);
+
+            SqlSymbolRenameResponse result = null;
+            var ctx = new Mock<RequestContext<SqlSymbolRenameResponse>>();
+            ctx.Setup(rc => rc.SendResult(It.IsAny<SqlSymbolRenameResponse>()))
+               .Returns<SqlSymbolRenameResponse>(r => { result = r; return Task.FromResult(0); });
+
+            // Cursor on "CustomerId" in Customers.sql line 1: "    CustomerId INT PRIMARY KEY,"
+            await _langService.HandleSqlRenameRequest(
+                new SqlSymbolRenameParams
+                {
+                    TextDocument = new TextDocumentIdentifier { Uri = GetFileUri("Tables/Customers.sql") },
+                    Position = new Position { Line = 1, Character = 6 },
+                    NewName = "ClientId"
+                },
+                ctx.Object);
+
+            Assert.That(result, Is.Not.Null);
+            Assert.That(result.Message, Is.Null, $"Rename should not be refused. Got: {result.Message}");
+            var files = result.Changes.Keys.ToList();
+            Assert.That(files.Any(f => f.Contains("CustomerSummary.sql")), Is.True,
+                $"The view selects the column. Keys: {string.Join(", ", files)}");
+            Assert.That(files.Any(f => f.Contains("ListCustomerSummaries.sql")), Is.True,
+                $"The procedure reads the view's CustomerId column, which the rename changes. Keys: {string.Join(", ", files)}");
+            Assert.That(files.Any(f => f.Contains("SalesCustomers.sql")), Is.False,
+                $"sales.Customers.CustomerId must not be renamed. Keys: {string.Join(", ", files)}");
+        }
+
         // ── Move to Schema (sql/moveToSchema) ────────────────────────────────
         // HandleMoveToSchemaRequest reuses FindProjectSymbolLocations to find every reference, then
         // rewrites the schema qualifier (or inserts one for unqualified names) and appends a

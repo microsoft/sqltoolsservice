@@ -88,7 +88,7 @@ RenameNotSupportedLiveServer = Rename is only supported in SQL project files. To
 
 RenameNotSupported = Renaming an object of this type is not supported.
 
-RenameAmbiguousColumn = More than one table has a column with this name, and a file that this rename would change uses more than one of them. The rename could change the wrong table's column, so it wasn't applied.
+RenameAmbiguousColumn = More than one table, view or function has a column with this name, and the rename can't tell which one is meant or would also change another one. Nothing was renamed.
 
 ############################################################################
 # AutoParameterization for Always Encrypted
