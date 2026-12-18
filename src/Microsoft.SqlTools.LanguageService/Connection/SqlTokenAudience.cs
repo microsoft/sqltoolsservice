@@ -19,18 +19,45 @@ namespace Microsoft.SqlTools.LanguageService.Connection
         private static readonly Regex DataverseDomain = new(
             @"\A(?:crm[0-9]*\.dynamics\.com|crm\.microsoftdynamics\.(?:us|de)|crm\.appsplatform\.us|crm\.dynamics\.cn)\z");
 
+        // Match the original text so URI normalization cannot hide extra authority or path components.
+        private static readonly Regex EntraAuthority = new(
+            @"\Ahttps://(?<host>[a-z0-9.-]+)(?::443)?/[a-z0-9-]+(?:\.[a-z0-9-]+)*/?\z",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
         private readonly string sqlResource;
         private readonly string? dataverseSuffix;
+        private readonly string? privateAuthorityHost;
 
-        public SqlTokenAudience(string sqlResource, string? dataverseSuffix)
+        public SqlTokenAudience(string sqlResource, string? dataverseSuffix, string? privateAuthorityHost = null)
         {
             this.sqlResource = sqlResource;
             this.dataverseSuffix = dataverseSuffix?.Trim('.');
+            this.privateAuthorityHost = privateAuthorityHost;
         }
 
         public static SqlTokenAudience FromEnvironment() => new(
             Environment.GetEnvironmentVariable("MSSQL_ENTRA_SQL_RESOURCE") ?? "https://database.windows.net/",
-            Environment.GetEnvironmentVariable("MSSQL_ENTRA_DATAVERSE_DNS_SUFFIX"));
+            Environment.GetEnvironmentVariable("MSSQL_ENTRA_DATAVERSE_DNS_SUFFIX"),
+            Environment.GetEnvironmentVariable("MSSQL_ENTRA_AUTHORITY_HOST"));
+
+        internal bool IsTrustedAuthority(string? authority)
+        {
+            var match = EntraAuthority.Match(authority ?? string.Empty);
+            if (!match.Success)
+            {
+                return false;
+            }
+
+            string host = match.Groups["host"].Value.ToLowerInvariant();
+            return sqlResource.TrimEnd('/').ToLowerInvariant() switch
+            {
+                "https://database.windows.net" => host is "login.microsoftonline.com" or "login.windows.net",
+                "https://database.usgovcloudapi.net" => host == "login.microsoftonline.us",
+                "https://database.chinacloudapi.cn" => host is "login.chinacloudapi.cn" or "login.partner.microsoftonline.cn",
+                "https://database.cloudapi.de" => host == "login.microsoftonline.de",
+                _ => host.Equals(privateAuthorityHost, StringComparison.OrdinalIgnoreCase)
+            };
+        }
 
         public string Resolve(string requested, string? dataSource, out string? dataverseHost)
         {

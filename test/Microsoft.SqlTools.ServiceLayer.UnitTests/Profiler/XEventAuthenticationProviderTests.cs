@@ -172,6 +172,26 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Profiler
             inner.VerifyNoOtherCalls();
         }
 
+        [TestCase("")]
+        [TestCase("https://other.example/tenant")]
+        [TestCase("https://login.microsoftonline.com.example/tenant")]
+        [TestCase("https://login.microsoftonline.us/tenant")]
+        [TestCase("http://login.microsoftonline.com/tenant")]
+        [TestCase("https://login.microsoftonline.com:8443/tenant")]
+        [TestCase("https://user@login.microsoftonline.com/tenant")]
+        [TestCase("https://login.microsoftonline.com/")]
+        [TestCase("https://login.microsoftonline.com/tenant/extra")]
+        [TestCase("https://login.microsoftonline.com/tenant?query")]
+        [TestCase("https://login.microsoftonline.com/tenant#fragment")]
+        public void SqlLoginRejectsInvalidAuthorityBeforeFetching(string authority)
+        {
+            var parameters = CreateParameters("user", authority);
+            var inner = new Mock<SqlAuthenticationProvider>(MockBehavior.Strict);
+            var provider = new SqlLoginAuthenticationProvider(inner.Object);
+            Assert.Throws<InvalidOperationException>(() => { _ = provider.AcquireTokenAsync(parameters); });
+            inner.VerifyNoOtherCalls();
+        }
+
         [TestCase("https://database.windows.net/")]
         [TestCase("https://database.windows.net/.default")]
         [TestCase("https://database.windows.net//.default")]
@@ -242,6 +262,10 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Profiler
                     var rejected = CreateParameters("user", "https://login.microsoftonline.com/tenant", "https://other.example/", method: method);
                     Assert.Throws<InvalidOperationException>(() => { _ = provider.AcquireTokenAsync(rejected); }, method.ToString());
                     inner.Verify(p => p.AcquireTokenAsync(rejected), Times.Never);
+
+                    var wrongAuthority = CreateParameters("user", "https://other.example/tenant", method: method);
+                    Assert.Throws<InvalidOperationException>(() => { _ = provider.AcquireTokenAsync(wrongAuthority); }, method.ToString());
+                    inner.Verify(p => p.AcquireTokenAsync(wrongAuthority), Times.Never);
 
                     var approved = CreateParameters("user", "https://login.microsoftonline.com/tenant", method: method);
                     Assert.That((await provider.AcquireTokenAsync(approved)).AccessToken, Is.EqualTo("sql-token"));

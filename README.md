@@ -21,6 +21,12 @@ service principal and methods selected in a connection string, the default SQL t
 environment to the SQL resource URI for a sovereign or private cloud. VS Code supplies
 this value from its selected cloud.
 
+For driver-managed Entra authentication, the service checks the HTTPS sign-in
+authority against the configured SQL cloud. Public Azure, US Government, China,
+and Germany use built-in authority hosts. For a private SQL resource, also set
+`MSSQL_ENTRA_AUTHORITY_HOST` to the exact sign-in hostname (for example,
+`login.internal.example`), without a scheme, port, or path.
+
 For Dataverse, the service expects the HTTPS origin of the organization named in
 the connection's data source. Remove any explicit Failover Partner when connecting
 to Dataverse so that the organization token stays bound to a single target.
