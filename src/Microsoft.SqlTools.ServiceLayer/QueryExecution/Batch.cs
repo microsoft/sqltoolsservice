@@ -430,7 +430,8 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
                     }
                 }
 
-                using var cancellationRegistration = cancellationToken.Register(() => _ = CancelCommandAsync());
+                Task commandCancellation = Task.CompletedTask;
+                var cancellationRegistration = cancellationToken.Register(() => commandCancellation = CancelCommandAsync());
                 CancellationToken commandToken = commandCts.Token;
                 try
                 {
@@ -523,6 +524,8 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
                 finally
                 {
                     Interlocked.Exchange(ref commandDisposed, 1);
+                    await cancellationRegistration.DisposeAsync();
+                    await commandCancellation;
                 }
             }
         }

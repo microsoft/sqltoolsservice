@@ -421,14 +421,25 @@ SET NUMERIC_ROUNDABORT OFF;";
             token.ThrowIfCancellationRequested();
 
             // Check if retry policy was specified, if not, disable retries by executing the Open method using RetryPolicy.NoRetry.
-            await _connectionRetryPolicy.ExecuteActionAsync(async ct =>
+            await _connectionRetryPolicy.ExecuteActionAsync(OpenAndInitializeAsync, token).ConfigureAwait(false);
+        }
+
+        private async Task OpenAndInitializeAsync(CancellationToken token)
+        {
+            try
             {
                 var edition = _underlyingConnection.State == ConnectionState.Open
-                    ? await GetEngineEditionAsync(_underlyingConnection, ct).ConfigureAwait(false)
-                    : await OpenUnderlyingConnectionAsync(ct).ConfigureAwait(false);
-                await SetLockAndCommandTimeoutAsync(_underlyingConnection, ct).ConfigureAwait(false);
-                await SetDefaultAnsiSettingsAsync(_underlyingConnection, edition == DatabaseEngineEdition.SqlDataWarehouse, ct).ConfigureAwait(false);
-            }, token).ConfigureAwait(false);
+                    ? await GetEngineEditionAsync(_underlyingConnection, token).ConfigureAwait(false)
+                    : await OpenUnderlyingConnectionAsync(token).ConfigureAwait(false);
+                await SetLockAndCommandTimeoutAsync(_underlyingConnection, token).ConfigureAwait(false);
+                await SetDefaultAnsiSettingsAsync(_underlyingConnection, edition == DatabaseEngineEdition.SqlDataWarehouse, token).ConfigureAwait(false);
+            }
+            catch
+            {
+                // A cached connection must not appear usable after only the transport opened.
+                _underlyingConnection.Close();
+                throw;
+            }
         }
 
         private async Task<DatabaseEngineEdition> OpenUnderlyingConnectionAsync(CancellationToken token)
@@ -772,7 +783,7 @@ SET NUMERIC_ROUNDABORT OFF;";
             if (command.Connection.State != ConnectionState.Open)
             {
                 SqlConnection.ClearPool(_underlyingConnection);
-                await OpenUnderlyingConnectionAsync(cancellationToken).ConfigureAwait(false);
+                await OpenAndInitializeAsync(cancellationToken).ConfigureAwait(false);
             }
         }
 

@@ -315,6 +315,19 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
         /// </summary>
         internal Task ExecutionTask { get; private set; }
 
+        internal volatile bool IsPreparing;
+
+        internal bool IsBusy
+        {
+            get
+            {
+                lock (cancellationSource)
+                {
+                    return IsPreparing || ExecutionTask is { IsCompleted: false } || cancellationTask is { IsCompleted: false };
+                }
+            }
+        }
+
         /// <summary>
         /// Whether or not the query has completed executed, regardless of success or failure
         /// </summary>

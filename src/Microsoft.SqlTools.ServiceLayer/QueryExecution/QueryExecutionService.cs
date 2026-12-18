@@ -754,22 +754,23 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
             Validate.IsNotNull(nameof(executeParams), executeParams);
             Validate.IsNotNull(nameof(queryEventSender), queryEventSender);
 
-            Query newQuery;
+            Query newQuery = null;
             try
             {
                 // Get a new active query
                 newQuery = CreateQuery(executeParams, connInfo, applyExecutionSettings);
                 if (queryCreateSuccessFunc != null && !await queryCreateSuccessFunc(newQuery))
                 {
-                    // The callback doesn't want us to continue, for some reason
-                    // It's ok if we leave the query behind in the active query list, the next call
-                    // to execute will replace it.
-                    newQuery.Dispose();
+                    RemoveQuery(executeParams.OwnerUri, newQuery);
                     return;
                 }
             }
             catch (Exception e)
             {
+                if (newQuery != null)
+                {
+                    RemoveQuery(executeParams.OwnerUri, newQuery);
+                }
                 // Call the failure callback if it was provided
                 if (queryCreateFailFunc != null)
                 {
@@ -820,6 +821,10 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
             catch (Exception e)
             {
                 await FailQueryBeforeExecution(executeParams.OwnerUri, newQuery, queryEventSender, queryFailureFunc, e);
+            }
+            finally
+            {
+                newQuery.IsPreparing = false;
             }
         }
 
@@ -906,18 +911,19 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
 
             try
             {
-                // Attempt to remove the query for the owner uri
-                Query result;
-                if (!ActiveQueries.TryRemove(ownerUri, out result))
+                if (!ActiveQueries.TryGetValue(ownerUri, out var result))
                 {
                     ClearSubsetRequestState(ownerUri);
                     await failureAction(SR.QueryServiceRequestsNoQuery);
                     return;
                 }
 
-                // Cleanup the query
-                result.Dispose();
-                ClearSubsetRequestState(ownerUri);
+                if (result.IsBusy)
+                {
+                    await failureAction(SR.QueryServiceQueryInProgress);
+                    return;
+                }
+                RemoveQuery(ownerUri, result);
 
                 // Success
                 await successAction();
@@ -1481,8 +1487,6 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
             ConnectionInfo connInfo,
             bool applyExecutionSettings)
         {
-            ClearSubsetRequestState(executeParams.OwnerUri);
-
             // Attempt to get the connection for the editor
             ConnectionInfo connectionInfo;
             if (connInfo != null)
@@ -1494,16 +1498,14 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
                 throw new ArgumentOutOfRangeException(nameof(executeParams.OwnerUri), SR.QueryServiceQueryInvalidOwnerUri);
             }
 
-            // Attempt to clean out any old query on the owner URI
-            Query oldQuery;
-            // DevNote:
-            //    if any oldQuery exists on the executeParams.OwnerUri but it has not yet executed,
-            //    then shouldn't we cancel and clean out that query since we are about to create a new query object on the current OwnerUri.
-            //
-            if (ActiveQueries.TryGetValue(executeParams.OwnerUri, out oldQuery) && (oldQuery.HasExecuted || oldQuery.HasCancelled || oldQuery.HasErrored))
+            if (ActiveQueries.TryGetValue(executeParams.OwnerUri, out var oldQuery))
             {
-                oldQuery.Dispose();
-                ActiveQueries.TryRemove(executeParams.OwnerUri, out oldQuery);
+                // Cancellation is a request, not proof that the provider has released the connection.
+                if (oldQuery.IsBusy || !(oldQuery.HasExecuted || oldQuery.HasCancelled || oldQuery.HasErrored))
+                {
+                    throw new InvalidOperationException(SR.QueryServiceQueryInProgress);
+                }
+                RemoveQuery(executeParams.OwnerUri, oldQuery);
             }
 
             // check if there are active query execution settings for the editor, otherwise, use the global settings
@@ -1541,7 +1543,7 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
                 executeParams.GetFullColumnSchema,
                 applyExecutionSettings,
                 queryExecutionInfo.ExecutionSelection,
-                executeParams.SqlCmdMode);
+                executeParams.SqlCmdMode) { IsPreparing = true };
 
             if (!ActiveQueries.TryAdd(executeParams.OwnerUri, newQuery))
             {
@@ -1551,6 +1553,15 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
 
             Logger.Information($"Query object for URI:'{executeParams.OwnerUri}' created");
             return newQuery;
+        }
+
+        private void RemoveQuery(string ownerUri, Query query)
+        {
+            if (ActiveQueries.TryRemove(new KeyValuePair<string, Query>(ownerUri, query)))
+            {
+                query.Dispose();
+                ClearSubsetRequestState(ownerUri);
+            }
         }
 
         private void ClearSubsetRequestState(string ownerUri)

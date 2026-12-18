@@ -277,6 +277,29 @@ namespace Microsoft.SqlTools.ServiceLayer.IntegrationTests.Connection
         }
 
         [Test]
+        public async Task CancelAfterTransportOpenClosesIncompleteSession()
+        {
+            using var connection = (ReliableSqlConnection)CreateTestConnection();
+            using var cancellation = new CancellationTokenSource();
+            void CancelOnOpen(object sender, StateChangeEventArgs args)
+            {
+                if (args.CurrentState == ConnectionState.Open)
+                {
+                    cancellation.Cancel();
+                }
+            }
+
+            var transport = connection.GetUnderlyingConnection();
+            transport.StateChange += CancelOnOpen;
+            Assert.CatchAsync<OperationCanceledException>(() => connection.OpenAsync(cancellation.Token));
+            Assert.That(transport.State, Is.EqualTo(ConnectionState.Closed));
+
+            transport.StateChange -= CancelOnOpen;
+            await connection.OpenAsync();
+            Assert.That(connection.State, Is.EqualTo(ConnectionState.Open));
+        }
+
+        [Test]
         public async Task ChangeDatabaseAsyncSwitchesAnOpenConnectionAndHonorsCancellation()
         {
             using var connection = CreateTestConnection();

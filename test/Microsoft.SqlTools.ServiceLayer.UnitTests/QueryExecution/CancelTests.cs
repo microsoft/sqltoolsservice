@@ -183,7 +183,9 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.QueryExecution
         [Test]
         public async Task CancelQueryWhileOpeningDefaultConnection()
         {
-            var info = Common.CreateTestConnectionInfo(null, false, false);
+            using var service = Common.GetPrimedExecutionService(null, true, false, false,
+                Common.GetPrimedWorkspaceService(Constants.StandardQuery));
+            var info = ConnectionService.Instance.OwnerToConnectionMap[Constants.OwnerUri];
             var opening = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
             var callbackStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             using var release = new ManualResetEventSlim();
@@ -200,9 +202,12 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.QueryExecution
                 await pending;
             });
             info.ConnectionTypeToConnectionMap[ConnectionType.Default] = connection.Object;
-            ConnectionService.Instance.OwnerToConnectionMap[info.OwnerUri] = info;
-            using var query = new Query(Constants.StandardQuery, info, new QueryExecutionSettings(), MemoryFileSystem.GetFileStreamFactory());
-            query.Execute();
+            var request = new ExecuteDocumentSelectionParams { OwnerUri = info.OwnerUri, QuerySelection = Common.WholeDocument };
+            var context = RequestContextMocks.Create<ExecuteRequestResult>(null);
+            service.QuerySessionSettingsApplied[info.OwnerUri] = true;
+            await service.HandleExecuteRequest(request, context.Object);
+            await service.WorkTask;
+            var query = service.ActiveQueries[info.OwnerUri];
             var token = await opening.Task.WaitAsync(TimeSpan.FromSeconds(5));
             try
             {
@@ -210,6 +215,19 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.QueryExecution
                 await callbackStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
                 await cancel.WaitAsync(TimeSpan.FromSeconds(2));
                 Assert.That(query.ExecutionTask.IsCompleted, Is.False);
+
+                string error = null;
+                Task RecordError(string message)
+                {
+                    error = message;
+                    return Task.CompletedTask;
+                }
+                await service.InterServiceExecuteQuery(request, info, context.Object, null, RecordError, null, null);
+                Assert.That(error, Is.EqualTo(SR.QueryServiceQueryInProgress));
+                error = null;
+                await service.InterServiceDisposeQuery(info.OwnerUri, () => Task.CompletedTask, RecordError);
+                Assert.That(error, Is.EqualTo(SR.QueryServiceQueryInProgress));
+                Assert.That(service.ActiveQueries[info.OwnerUri], Is.SameAs(query));
             }
             finally
             {
@@ -275,6 +293,8 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.QueryExecution
                 sw.Stop();
 
                 Assert.That(sw.Elapsed, Is.LessThan(TimeSpan.FromSeconds(2)), "Cancelling a batch must not block synchronously on DbCommand.Cancel().");
+                Assert.That(executeTask.IsCompleted, Is.False);
+                releaseCancel.Set();
                 Assert.ThrowsAsync<TaskCanceledException>(async () => await executeTask);
                 Assert.That(batch.HasError, Is.False);
             }
