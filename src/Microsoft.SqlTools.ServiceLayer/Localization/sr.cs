@@ -47,6 +47,14 @@ namespace Microsoft.SqlTools.ServiceLayer
             }
         }
 
+        public static string ConnectionServiceDatabaseChangedDuringOpen
+        {
+            get
+            {
+                return Keys.GetString(Keys.ConnectionServiceDatabaseChangedDuringOpen);
+            }
+        }
+
         public static string ConnectionServiceConnectionCanceled
         {
             get
@@ -11073,6 +11081,9 @@ namespace Microsoft.SqlTools.ServiceLayer
 
 
             public const string ConnectionServiceDbErrorDefaultNotConnected = "ConnectionServiceDbErrorDefaultNotConnected";
+
+
+            public const string ConnectionServiceDatabaseChangedDuringOpen = "ConnectionServiceDatabaseChangedDuringOpen";
 
 
             public const string ConnectionServiceConnectionCanceled = "ConnectionServiceConnectionCanceled";

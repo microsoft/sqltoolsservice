@@ -245,13 +245,12 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Connection
         }
 
         [Test]
-        public async Task CancelledQueryDoesNotDisposeOpeningEditConnection([Values] bool replaceOwner)
+        public async Task QueryCleanupDoesNotWaitForOpeningEditConnection([Values] bool cancelled, [Values] bool stale)
         {
-            using var cts = new CancellationTokenSource();
             var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var edit = new Mock<DbConnection>();
             edit.SetupGet(c => c.State).Returns(() => opened.Task.IsCompleted ? ConnectionState.Open : ConnectionState.Closed);
-            edit.SetupGet(c => c.Database).Returns(NewDatabase);
+            edit.SetupGet(c => c.Database).Returns(stale ? info.ConnectionDetails.DatabaseName : NewDatabase);
             edit.Setup(c => c.OpenAsync(It.IsAny<CancellationToken>())).Returns(opened.Task);
             info.AddConnection(ConnectionType.Edit, edit.Object);
             var opening = service.GetOrOpenConnection(info.OwnerUri, ConnectionType.Edit);
@@ -261,34 +260,54 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Connection
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
                 var primary = await service.GetOrOpenConnection(info.OwnerUri, ConnectionType.Default, false, timeout.Token);
                 Assert.That(primary, Is.SameAs(defaultConnection.Object));
-                var cleanup = service.UpdateDatabaseContextAfterQueryAsync(info, NewDatabase, cts.Token);
-                Assert.That(cleanup.IsCompleted, Is.False);
-                cts.Cancel();
-                await cleanup.WaitAsync(TimeSpan.FromSeconds(5));
+                await service.UpdateDatabaseContextAfterQueryAsync(info, NewDatabase, new CancellationToken(cancelled))
+                    .WaitAsync(TimeSpan.FromSeconds(5));
                 edit.Protected().Verify("Dispose", Times.Never(), ItExpr.IsAny<bool>());
-                Assert.That(notification, Is.Null);
-                if (replaceOwner)
-                {
-                    service.OwnerToConnectionMap[info.OwnerUri] = new ConnectionInfo(factory.Object, info.OwnerUri, TestObjects.GetTestConnectionDetails());
-                }
+                Assert.That(info.ConnectionDetails.DatabaseName, Is.EqualTo(NewDatabase));
+                Assert.That(notification.Connection.DatabaseName, Is.EqualTo(NewDatabase));
+                Assert.That(await service.GetOrOpenConnection(info.OwnerUri, ConnectionType.Default, false, timeout.Token),
+                    Is.SameAs(defaultConnection.Object));
             }
             finally
             {
                 opened.SetResult();
             }
 
-            Assert.That(await opening.WaitAsync(TimeSpan.FromSeconds(5)), Is.SameAs(edit.Object));
-            Assert.That(await info.SecondaryConnectionGate.WaitAsync(TimeSpan.FromSeconds(5)), Is.True);
-            info.SecondaryConnectionGate.Release();
-            Assert.That(info.HasConnectionType(ConnectionType.Edit), Is.True);
-            if (replaceOwner)
+            if (stale)
             {
-                Assert.That(notification, Is.Null);
+                Assert.ThrowsAsync<InvalidOperationException>(() => opening.WaitAsync(TimeSpan.FromSeconds(5)));
+                edit.Protected().Verify("Dispose", Times.Once(), true);
             }
             else
             {
-                Assert.That(notification.Connection.DatabaseName, Is.EqualTo(NewDatabase));
+                Assert.That(await opening.WaitAsync(TimeSpan.FromSeconds(5)), Is.SameAs(edit.Object));
             }
+            Assert.That(await info.SecondaryConnectionGate.WaitAsync(TimeSpan.FromSeconds(5)), Is.True);
+            info.SecondaryConnectionGate.Release();
+            Assert.That(info.HasConnectionType(ConnectionType.Edit), Is.EqualTo(!stale));
+            serviceHost.Verify(host => host.SendEvent(ConnectionChangedNotification.Type, It.IsAny<ConnectionChangedParams>()), Times.Once);
+        }
+
+        [Test]
+        public async Task DeferredCleanupIgnoresReplacedOwner()
+        {
+            var replacement = new ConnectionInfo(factory.Object, info.OwnerUri, TestObjects.GetTestConnectionDetails());
+            await info.EnterDatabaseContextAsync(CancellationToken.None);
+            try
+            {
+                await service.UpdateDatabaseContextAfterQueryAsync(info, NewDatabase, new CancellationToken(true))
+                    .WaitAsync(TimeSpan.FromSeconds(5));
+                service.OwnerToConnectionMap[info.OwnerUri] = replacement;
+            }
+            finally
+            {
+                info.ExitDatabaseContext();
+            }
+
+            Assert.That(await info.SecondaryConnectionGate.WaitAsync(TimeSpan.FromSeconds(5)), Is.True);
+            info.SecondaryConnectionGate.Release();
+            Assert.That(notification, Is.Null);
+            Assert.That(replacement.ConnectionDetails.DatabaseName, Is.Not.EqualTo(NewDatabase));
         }
 
         [Test]

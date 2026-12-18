@@ -31,6 +31,8 @@ ConnectionServiceListDbErrorNotConnected(string uri) = SpecifiedUri '{0}' does n
 
 ConnectionServiceDbErrorDefaultNotConnected(string uri) = Specified URI '{0}' does not have a default connection
 
+ConnectionServiceDatabaseChangedDuringOpen = The database changed while the connection was opening. Verify the selected database and try again.
+
 ConnectionServiceConnectionCanceled = Connection canceled
 
 ### Password Change

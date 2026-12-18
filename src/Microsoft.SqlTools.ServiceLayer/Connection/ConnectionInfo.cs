@@ -56,6 +56,7 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
 
         internal SemaphoreSlim DefaultConnectionGate { get; } = new(1, 1);
         internal SemaphoreSlim SecondaryConnectionGate { get; } = new(1, 1);
+        internal volatile string PendingSecondaryDatabase;
 
         internal async Task EnterDatabaseContextAsync(CancellationToken cancellationToken)
         {

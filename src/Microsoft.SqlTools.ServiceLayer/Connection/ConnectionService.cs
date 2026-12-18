@@ -621,7 +621,8 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
                 // Update with the actual database name in connectionInfo and result
                 // Doing this here as we know the connection is open - expect to do this only on connecting
                 // Do not update the DB name if it is a DB Pool database name (e.g. "db@pool")
-                if (!ConnectionService.IsDbPool(connectionInfo.ConnectionDetails.DatabaseName))
+                if ((IsDefaultConnectionType(connectionType) || !connectionInfo.HasConnectionType(ConnectionType.Default))
+                    && !IsDbPool(connectionInfo.ConnectionDetails.DatabaseName))
                 {
                     connectionInfo.ConnectionDetails.DatabaseName = connection.Database;
                 }
@@ -1031,6 +1032,12 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
                     throw new InvalidOperationException(SR.EditDataCommitInProgress);
                 }
                 await VerifyConnectionOpenAsync(connection, cancellationToken);
+                if (!useDefault && connectionInfo.PendingSecondaryDatabase is string database && connection != null
+                    && connection.Database != database)
+                {
+                    RemoveCachedConnection(connectionInfo, connectionType, connection);
+                    throw new InvalidOperationException(SR.ConnectionServiceDatabaseChangedDuringOpen);
+                }
                 if (useConnection == null)
                 {
                     return connection;
@@ -1885,26 +1892,31 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
             }
             if (TryFindConnection(ownerUri, out ConnectionInfo info) && (queryConnection == null || info == queryConnection))
             {
-                try
+                Task gate = info.EnterDatabaseContextAsync(queryConnection == null ? cancellationToken : CancellationToken.None);
+                if (queryConnection != null && !gate.IsCompleted)
                 {
-                    await info.EnterDatabaseContextAsync(cancellationToken);
-                }
-                catch (OperationCanceledException) when (queryConnection != null && cancellationToken.IsCancellationRequested)
-                {
-                    // USE may already have changed the primary. Queue local recovery behind any
-                    // ongoing open, without keeping the cancelled query busy waiting for that I/O.
-                    Task gate = info.EnterDatabaseContextAsync(CancellationToken.None);
-                    if (gate.IsCompletedSuccessfully)
+                    // A secondary open can depend on a lock held by this query's transaction.
+                    // Publish USE now so the client can run COMMIT or ROLLBACK on the primary.
+                    bool acquiredPrimary = info.DefaultConnectionGate.Wait(0);
+                    _ = ReconcileAfterGateAsync(info, gate).ContinueWithOnFaulted(t =>
+                        Logger.Warning($"Failed to reconcile database context for {ownerUri}: {t.Exception}"));
+                    if (acquiredPrimary)
                     {
-                        await ReconcileAfterGateAsync(info, gate);
-                    }
-                    else
-                    {
-                        _ = ReconcileAfterGateAsync(info, gate).ContinueWithOnFaulted(t =>
-                            Logger.Warning($"Failed to reconcile database context for {ownerUri}: {t.Exception}"));
+                        try
+                        {
+                            if (TryFindConnection(ownerUri, out var current) && current == info)
+                            {
+                                await ReconcileDatabaseContextAsync(info, info.ConnectionDetails.DatabaseName, primaryOnly: true);
+                            }
+                        }
+                        finally
+                        {
+                            info.DefaultConnectionGate.Release();
+                        }
                     }
                     return false;
                 }
+                await gate;
                 string previousDatabase = null;
                 bool notificationAttempted = false;
                 try
@@ -2005,20 +2017,28 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
             });
         }
 
-        private async Task ReconcileDatabaseContextAsync(ConnectionInfo info, string previousDatabase)
+        private async Task ReconcileDatabaseContextAsync(ConnectionInfo info, string previousDatabase, bool primaryOnly = false)
         {
             if (info.TryGetConnection(ConnectionType.Default, out DbConnection primary) && primary.State == ConnectionState.Open)
             {
+                if (primaryOnly)
+                {
+                    info.PendingSecondaryDatabase = primary.Database;
+                }
                 info.ConnectionDetails.DatabaseName = primary.Database;
             }
 
-            foreach (var pair in info.ConnectionTypeToConnectionMap)
+            if (!primaryOnly)
             {
-                if (pair.Key != ConnectionType.Default &&
-                    (pair.Value.State != ConnectionState.Open || pair.Value.Database != info.ConnectionDetails.DatabaseName))
+                foreach (var pair in info.ConnectionTypeToConnectionMap)
                 {
-                    RemoveCachedConnection(info, pair.Key, pair.Value);
+                    if (pair.Key != ConnectionType.Default &&
+                        (pair.Value.State != ConnectionState.Open || pair.Value.Database != info.ConnectionDetails.DatabaseName))
+                    {
+                        RemoveCachedConnection(info, pair.Key, pair.Value);
+                    }
                 }
+                info.PendingSecondaryDatabase = null;
             }
 
             if (info.ConnectionDetails.DatabaseName != previousDatabase)
