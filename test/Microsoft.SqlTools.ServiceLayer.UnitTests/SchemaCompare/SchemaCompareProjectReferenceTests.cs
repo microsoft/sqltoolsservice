@@ -125,7 +125,7 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.SchemaCompare
         public void UserForLoginFromReference_GenerateScriptNamesTheUnresolvedLoginWhenTheReferenceIsNotLoaded()
         {
             string loginsDacpac = Path.Combine(workingDirectory, "Logins.dacpac");
-            SaveDacpac(loginsDacpac, "CREATE LOGIN [AppLogin] WITH PASSWORD = N'Placeholder#Password1';");
+            SaveDacpac(loginsDacpac, $"CREATE LOGIN [AppLogin] WITH PASSWORD = N'{Guid.NewGuid()}';");
 
             string targetPath = CreateProject("Target");
             string targetTablePath = WriteScript(targetPath, "Table1.sql", "CREATE TABLE [dbo].[Table1] ([Id] INT NOT NULL);");
