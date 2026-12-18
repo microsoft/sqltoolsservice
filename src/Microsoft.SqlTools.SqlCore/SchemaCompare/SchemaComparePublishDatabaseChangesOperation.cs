@@ -40,6 +40,7 @@ namespace Microsoft.SqlTools.SqlCore.SchemaCompare
                 {
                     // Sending only errors and warnings - because overall message might be too big for task view
                     ErrorMessage = String.Join(Environment.NewLine, this.PublishResult.Errors.Where(x => x.MessageType == DacMessageType.Error || x.MessageType == DacMessageType.Warning));
+                    ErrorMessage = SchemaCompareUtils.AddReasonsFromComparisonResult(ErrorMessage, this.ComparisonResult);
                     throw new DacServicesException(ErrorMessage);
                 }
             }

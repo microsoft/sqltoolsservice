@@ -116,6 +116,51 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.SchemaCompare
                 string.Join(", ", operation.ComparisonResult.Differences.Select(d => d.Name)));
         }
 
+        /// <summary>
+        /// microsoft/vscode-mssql#23319: a user for a login that the project gets from a database reference. Without the
+        /// reference the user's login is unresolved, so DacFx can't build a deployment plan and refuses Generate Script
+        /// after a successful compare. The error must name the element, not only say that scripting isn't possible.
+        /// </summary>
+        [Test]
+        public void UserForLoginFromReference_GenerateScriptNamesTheUnresolvedLoginWhenTheReferenceIsNotLoaded()
+        {
+            string loginsDacpac = Path.Combine(workingDirectory, "Logins.dacpac");
+            SaveDacpac(loginsDacpac, "CREATE LOGIN [AppLogin] WITH PASSWORD = N'Placeholder#Password1';");
+
+            string targetPath = CreateProject("Target");
+            string targetTablePath = WriteScript(targetPath, "Table1.sql", "CREATE TABLE [dbo].[Table1] ([Id] INT NOT NULL);");
+
+            string projectPath = CreateProject("Project");
+            SqlProject.OpenProject(projectPath).DatabaseReferences.Add(
+                new DacpacReference(ProjectReferenceResolverTests.RelativeTo(projectPath, loginsDacpac), suppressMissingDependencies: false));
+            string userPath = WriteScript(projectPath, "AppUser.sql", "CREATE USER [AppUser] FOR LOGIN [AppLogin];");
+
+            SchemaCompareParams parameters = CreateParameters(projectPath, userPath, targetPath, targetTablePath);
+
+            using (var withReferences = new SchemaCompareOperation(parameters, new VsCodeConnectionProvider(null)))
+            {
+                withReferences.Execute();
+                using var generateScript = CreateGenerateScriptOperation(withReferences);
+                generateScript.Execute();
+                StringAssert.Contains("CREATE USER [AppUser] FOR LOGIN [AppLogin]", generateScript.ScriptGenerationResult.Script,
+                    "With the project's references the login resolves and the user is scripted.");
+            }
+
+            using var withoutReferences = new SchemaCompareOperation(parameters, new ConnectionOnlyProvider());
+            withoutReferences.Execute();
+            Assert.IsTrue(withoutReferences.ComparisonResult.IsValid, "The compare itself succeeds.");
+            Assert.IsTrue(withoutReferences.ComparisonResult.Differences.Any(d => d.Included));
+
+            using var failedGenerateScript = CreateGenerateScriptOperation(withoutReferences);
+            Assert.Catch(() => failedGenerateScript.Execute());
+            StringAssert.Contains("SQL71501", failedGenerateScript.ErrorMessage);
+            StringAssert.Contains("[AppLogin]", failedGenerateScript.ErrorMessage);
+        }
+
+        private static SchemaCompareGenerateScriptOperation CreateGenerateScriptOperation(SchemaCompareOperation compare) => new(
+            new SchemaCompareGenerateScriptParams { OperationId = compare.OperationId, TargetDatabaseName = "Target" },
+            compare.ComparisonResult);
+
         private static SchemaCompareParams CreateParameters(string projectPath, string scriptPath, string targetPath, string targetScriptPath) => new()
         {
             OperationId = Guid.NewGuid().ToString(),
