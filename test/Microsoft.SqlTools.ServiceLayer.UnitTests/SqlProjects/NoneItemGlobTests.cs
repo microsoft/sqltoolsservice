@@ -179,6 +179,23 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.SqlProjects
             }, folders);
         }
 
+        [Test]
+        public void ExpandNoneItemGlobs_ListsANoneItemWithABracketOnlyWhenTheFileExists()
+        {
+            // The model has always left None items with a '[' out, and vscode-mssql's tree expects no node for
+            // "Script[123].sql" when there's no such file. MSBuild reads '[' literally, so an existing file is listed.
+            WriteFile(@"Docs\[draft].md");
+
+            (string[] noneItems, string[] folders) = SqlProjectsService.ExpandNoneItemGlobs(
+                projectFolder,
+                new[] { "Script[123].sql", "data[a-z].txt", @"Docs\[draft].md" },
+                new[] { "Docs" },
+                Array.Empty<string>());
+
+            CollectionAssert.AreEquivalent(new[] { @"Docs\[draft].md" }, noneItems);
+            CollectionAssert.AreEquivalent(new[] { "Docs" }, folders);
+        }
+
         private async Task<GetProjectModelResult> GetProjectModel(string pattern)
         {
             string projectPath = WriteProject(pattern);

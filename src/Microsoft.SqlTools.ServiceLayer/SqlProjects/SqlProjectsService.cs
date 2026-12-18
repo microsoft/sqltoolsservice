@@ -981,6 +981,15 @@ namespace Microsoft.SqlTools.ServiceLayer.SqlProjects
         private static bool IsGlobPattern(string path) => path.AsSpan().ContainsAny(WildcardCharacters);
 
         /// <summary>
+        /// None items that the project model lists only for the files they match: patterns, and names with a '['.
+        /// The model has always left None items with a '[' out as patterns. MSBuild reads a '[' literally, so such an
+        /// item is the one file it names, and it's listed when that file exists.
+        /// </summary>
+        private static readonly SearchValues<char> MatchedNoneItemCharacters = SearchValues.Create("*?[");
+
+        private static bool IsListedByMatch(string noneItem) => noneItem.AsSpan().ContainsAny(MatchedNoneItemCharacters);
+
+        /// <summary>
         /// DacFx.Projects returns a None item such as &lt;None Include="Scripts\**\*.sql" /&gt; as the pattern itself,
         /// and lists "Scripts\**" as a folder. MSBuild includes the files that the pattern matches, so return those
         /// files and their folders instead, and never a pattern (microsoft/vscode-mssql#23320).
@@ -998,13 +1007,13 @@ namespace Microsoft.SqlTools.ServiceLayer.SqlProjects
             var expandedFolders = new List<string>();
 
             string[] items = noneItems.ToArray();
-            foreach (string item in items.Where(item => !IsGlobPattern(item)))
+            foreach (string item in items.Where(item => !IsListedByMatch(item)))
             {
                 expandedNoneItems.Add(item);
             }
 
             listed.UnionWith(expandedNoneItems);
-            foreach (string pattern in items.Where(IsGlobPattern))
+            foreach (string pattern in items.Where(IsListedByMatch))
             {
                 foreach (string file in ExpandItemGlob(projectFolder, pattern))
                 {
