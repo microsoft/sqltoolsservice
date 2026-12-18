@@ -14,6 +14,7 @@ using Microsoft.SqlServer.Management.Common;
 using Microsoft.SqlServer.Management.Smo;
 using Microsoft.SqlTools.Hosting.Protocol;
 using Microsoft.SqlTools.ServiceLayer.Connection;
+using Microsoft.SqlTools.ServiceLayer.Connection.Contracts;
 using Microsoft.SqlTools.ServiceLayer.IntegrationTests.ObjectManagement;
 using Microsoft.SqlTools.ServiceLayer.IntegrationTests.Utility;
 using Microsoft.SqlTools.ServiceLayer.ObjectManagement;
@@ -41,6 +42,9 @@ namespace Microsoft.SqlTools.ServiceLayer.IntegrationTests.TaskServices
         [TearDown]
         public async Task TearDown()
         {
+            // The tests share an owner URI, so don't leave its connection for the next one
+            LiveConnectionHelper.GetLiveTestConnectionService().Disconnect(new DisconnectParams { OwnerUri = OwnerUri });
+
             foreach (string databaseName in databasesToDrop)
             {
                 try
