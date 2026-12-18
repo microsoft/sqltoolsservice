@@ -1093,10 +1093,14 @@ namespace Microsoft.SqlTools.ServiceLayer.SqlProjects
 
             string[] wildcardSegments = segments.Skip(firstWildcard).ToArray();
             Regex matcher = BuildItemGlobRegex(wildcardSegments);
-            // Hidden and system files and folders (such as .git) are skipped, as the project tree doesn't show them
+            // Without a ** segment, a match is exactly as many folders deep as the pattern has folder segments,
+            // so don't look any deeper. Hidden and system files and folders (such as .git) are skipped, as the
+            // project tree doesn't show them.
+            bool anyDepth = wildcardSegments.Any(segment => segment == "**");
             var options = new EnumerationOptions()
             {
-                RecurseSubdirectories = wildcardSegments.Length > 1 || wildcardSegments[0].Contains("**", StringComparison.Ordinal),
+                RecurseSubdirectories = anyDepth || wildcardSegments.Length > 1,
+                MaxRecursionDepth = anyDepth ? int.MaxValue : wildcardSegments.Length - 1,
                 IgnoreInaccessible = true,
             };
 
@@ -1121,7 +1125,10 @@ namespace Microsoft.SqlTools.ServiceLayer.SqlProjects
                     continue;
                 }
 
-                regex.Append(Regex.Escape(segments[i]).Replace(@"\*", @"[^\\]*").Replace(@"\?", @"[^\\]"));
+                // As a file name, MSBuild reads *.* as every file, including names without a dot
+                // (FileMatcher.IsAllFilesWildcard). Anything else with a dot, such as a*.*, needs the dot.
+                string segment = last && segments[i] == "*.*" ? "*" : segments[i];
+                regex.Append(Regex.Escape(segment).Replace(@"\*", @"[^\\]*").Replace(@"\?", @"[^\\]"));
                 if (!last)
                 {
                     regex.Append(@"\\");

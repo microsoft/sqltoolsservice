@@ -135,6 +135,23 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.SqlProjects
         }
 
         [Test]
+        public void ExpandItemGlob_ReadsAFileNameOfStarDotStarAsEveryFile()
+        {
+            // Same results as MSBuild (dotnet msbuild -getItem, SDK 10.0.405) for these files
+            WriteFile(@"Docs\README");
+            WriteFile(@"Docs\guide");
+            WriteFile(@"Docs\guide.md");
+            WriteFile(@"Docs\Sub\NOTICE");
+
+            CollectionAssert.AreEquivalent(new[] { @"Docs\README", @"Docs\guide", @"Docs\guide.md" },
+                SqlProjectsService.ExpandItemGlob(projectFolder, @"Docs\*.*"), @"*.* includes names without a dot");
+            CollectionAssert.AreEquivalent(new[] { @"Docs\README", @"Docs\guide", @"Docs\guide.md", @"Docs\Sub\NOTICE" },
+                SqlProjectsService.ExpandItemGlob(projectFolder, @"Docs\**\*.*"), @"**\*.*");
+            CollectionAssert.AreEquivalent(new[] { @"Docs\guide.md" },
+                SqlProjectsService.ExpandItemGlob(projectFolder, @"Docs\g*.*"), "only a whole *.* matches names without a dot");
+        }
+
+        [Test]
         public void ExpandItemGlob_MatchesNothingOutsideTheProjectFolder()
         {
             CollectionAssert.IsEmpty(SqlProjectsService.ExpandItemGlob(projectFolder, @"..\**\*.sql"));
