@@ -123,13 +123,12 @@ namespace Microsoft.SqlTools.ServiceLayer.BatchParser.ExecutionEngineCode
 
             if (!File.Exists(resolvedFileNameWithFullPath))
             {
-                stream = null;
-                return BatchParserAction.Abort;
+                // Aborting the parse here would stop the script without telling the user why, so report the
+                // missing file the same way as an invalid path.
+                throw new SqlCmdException(string.Format(SR.SqlCmd_FailedInclude, resolvedFileNameWithFullPath));
             }
-            else
-            {
-                stream = new StreamReader(resolvedFileNameWithFullPath);
-            }
+
+            stream = new StreamReader(resolvedFileNameWithFullPath);
             return BatchParserAction.Continue;
         }
 

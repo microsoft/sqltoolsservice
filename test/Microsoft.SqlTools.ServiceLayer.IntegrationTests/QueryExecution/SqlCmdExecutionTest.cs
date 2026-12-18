@@ -5,6 +5,7 @@
 
 #nullable disable
 
+using Microsoft.SqlTools.ServiceLayer.BatchParser;
 using Microsoft.SqlTools.ServiceLayer.Connection;
 using Microsoft.SqlTools.ServiceLayer.IntegrationTests.Utility;
 using Microsoft.SqlTools.ServiceLayer.QueryExecution;
@@ -120,8 +121,9 @@ GO
 select * from sys.databases where name = 'master'
 GO";
 
-            query = ExecuteTests.CreateAndExecuteQuery(sqlCmdQueryFilaure1, connInfo, fileStreamFactory, IsSqlCmd: true);
-            Assert.True(query.Batches.Length == 0, $"Batches should be 0 since parsing was aborted, actual number {query.Batches.Length}");
+            // A missing include file fails the query with an error naming the file, and nothing runs.
+            var includeError = Assert.Throws<SqlCmdException>(() => ExecuteTests.CreateAndExecuteQuery(sqlCmdQueryFilaure1, connInfo, fileStreamFactory, IsSqlCmd: true));
+            StringAssert.Contains("somewrongpath", includeError.Message);
 
             File.WriteAllText(path, incorrectfileText);
 
