@@ -1211,6 +1211,33 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.EditData
         }
 
         [Test]
+        public async Task CommitRejectsMutationsUntilCancellationCompletes()
+        {
+            EditSession session = await GetBasicSession();
+            session.UpdateCell(1, 0, "pending");
+            var connection = new TaskCompletionSource<DbConnection>(TaskCreationOptions.RunContinuationsAsynchronously);
+            session.StartCommit(token => connection.Task.WaitAsync(token), () => Task.CompletedTask, _ => Task.CompletedTask);
+
+            try
+            {
+                Assert.Throws<InvalidOperationException>(() => session.UpdateCell(1, 0, "replacement"));
+                Assert.Throws<InvalidOperationException>(() => session.RevertCell(1, 0));
+                Assert.ThrowsAsync<InvalidOperationException>(() => session.RevertRow(1));
+                Assert.Throws<InvalidOperationException>(() => session.DeleteRow(2));
+                Assert.Throws<InvalidOperationException>(() => session.CreateRow());
+                Assert.That((await session.GetRows(1, 1))[0].Cells[0].DisplayValue, Is.EqualTo("pending"));
+            }
+            finally
+            {
+                session.CancelCommit();
+                await session.CommitTask.WaitAsync(TimeSpan.FromSeconds(5));
+            }
+
+            session.UpdateCell(1, 0, "replacement");
+            Assert.That((await session.GetRows(1, 1))[0].Cells[0].DisplayValue, Is.EqualTo("replacement"));
+        }
+
+        [Test]
         public async Task CommitSuccess()
         {
             // Setup:
@@ -1394,8 +1421,15 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.EditData
                 });
 
             await executionStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            s.CancelCommit();
-            await s.CommitTask.WaitAsync(TimeSpan.FromSeconds(5));
+            try
+            {
+                Assert.ThrowsAsync<InvalidOperationException>(() => s.RevertRow(0));
+            }
+            finally
+            {
+                s.CancelCommit();
+                await s.CommitTask.WaitAsync(TimeSpan.FromSeconds(5));
+            }
 
             Assert.That(successCalled, Is.False);
             Assert.That(failureException, Is.InstanceOf<OperationCanceledException>());
