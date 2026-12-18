@@ -725,19 +725,27 @@ namespace Microsoft.SqlTools.SqlCore.IntelliSense
         }
 
         /// <summary>
-        /// Whether any of <paramref name="filePaths"/> defines or references a column that has the
-        /// same name as the table column <paramref name="columnFullName"/> (e.g.
-        /// "dbo.Customers.CustomerId") but isn't renamed with it: another table's column, for
-        /// example through a foreign key to it, or a view, function or table type column that
-        /// doesn't pass this column on (<c>SELECT 1 AS CustomerId</c>). Rename rewrites every
-        /// identifier with the old name in the files it changes, so in such a file it would also
-        /// rename the other column: another table's with no refactorlog entry, so publish would drop
-        /// and re-create it, or a reference to a view's column that keeps its old name.
+        /// Whether any of <paramref name="filePaths"/> defines or references something with the name
+        /// of the column <paramref name="columnFullName"/> (e.g. "dbo.Customers.CustomerId") that isn't
+        /// renamed with it. Rename rewrites every identifier with the old name in the files it changes,
+        /// so in such a file it would also rename that other thing:
+        /// <list type="bullet">
+        ///   <item>another table's column, for example through a foreign key to it, with no refactorlog
+        ///   entry, so publish would drop and re-create it;</item>
+        ///   <item>a view, function or table type column that doesn't pass this column on
+        ///   (<c>SELECT 1 AS CustomerId</c>), or, when the column being renamed is a view or function
+        ///   column, the table column it passes on;</item>
+        ///   <item>a table, view, schema, data type or other object with that name, for example the
+        ///   table <c>dbo.Status</c> that a <c>Status</c> column's foreign key references.</item>
+        /// </list>
+        /// Objects of referenced databases and system objects count when the model has them (a dacpac
+        /// reference, or a master reference for <c>sys</c> views). The column's extended properties
+        /// follow the rename and don't count.
         /// </summary>
         /// <param name="columnFullName">Full name of the column being renamed.</param>
         /// <param name="filePaths">The files the rename would change.</param>
-        /// <returns><c>false</c> when <paramref name="columnFullName"/> isn't a table column.</returns>
-        public bool FilesUseAnotherSameNamedColumn(string columnFullName, IEnumerable<string> filePaths)
+        /// <returns><c>false</c> when <paramref name="columnFullName"/> isn't a column.</returns>
+        public bool FilesUseAnotherSameNamedObject(string columnFullName, IEnumerable<string> filePaths)
         {
             if (string.IsNullOrEmpty(columnFullName) || filePaths == null)
                 return false;
@@ -746,31 +754,73 @@ namespace Microsoft.SqlTools.SqlCore.IntelliSense
             if (lastDot <= 0 || lastDot == columnFullName.Length - 1)
                 return false;
 
-            string columnName = columnFullName.Substring(lastDot + 1);
-            TSqlObject? column = GetTableColumnsNamed(columnName).FirstOrDefault(c =>
-                string.Equals(string.Join(".", c.Name.Parts), columnFullName, StringComparison.OrdinalIgnoreCase));
+            TSqlObject? column = FindColumns(columnFullName).FirstOrDefault();
             if (column == null)
                 return false;
 
+            string columnName = column.Name.Parts[column.Name.Parts.Count - 1];
             var renamed = new HashSet<string>(
                 GetColumnAndPassThroughs(column).Select(c => string.Join(".", c.Name.Parts)),
                 StringComparer.OrdinalIgnoreCase);
 
-            List<string> files = filePaths.Where(f => !string.IsNullOrEmpty(f)).ToList();
-            foreach (TSqlObject other in FindColumns(columnName).Where(c => !renamed.Contains(string.Join(".", c.Name.Parts))))
+            var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string path in filePaths)
             {
-                if (files.Any(f => IsSameFile(f, GetColumnSourceFile(other))))
-                    return true;
+                string? fullPath = GetFullPathOrNull(path);
+                if (fullPath != null)
+                    files.Add(fullPath);
+            }
 
-                foreach (TSqlObject dependent in other.GetReferencing(DacQueryScopes.All))
+            foreach (TSqlObject obj in _model.GetObjects(DacQueryScopes.UserDefined))
+            {
+                string? source = GetFullPathOrNull(obj.GetSourceInformation()?.SourceName);
+                if (source == null || !files.Contains(source))
+                    continue;
+
+                foreach (TSqlObject used in GetObjectAndWhatItUses(obj))
                 {
-                    string? dependentFile = dependent.GetSourceInformation()?.SourceName;
-                    if (files.Any(f => IsSameFile(f, dependentFile)))
+                    if (used.ObjectType == ModelSchema.ExtendedProperty || used.Name?.Parts == null)
+                        continue;
+                    if (used.ObjectType == ModelSchema.Column && renamed.Contains(string.Join(".", used.Name.Parts)))
+                        continue;
+                    if (used.Name.Parts.Any(part => string.Equals(part, columnName, StringComparison.OrdinalIgnoreCase)))
                         return true;
                 }
             }
 
             return false;
+        }
+
+        /// <summary>
+        /// <paramref name="obj"/>, its children (such as a table's columns), and everything they
+        /// reference in any scope: tables, columns, schemas, data types, and objects of referenced
+        /// databases.
+        /// </summary>
+        private static IEnumerable<TSqlObject> GetObjectAndWhatItUses(TSqlObject obj)
+        {
+            yield return obj;
+            foreach (TSqlObject referenced in obj.GetReferenced(DacQueryScopes.All))
+                yield return referenced;
+            foreach (TSqlObject child in obj.GetChildren(DacQueryScopes.All))
+            {
+                yield return child;
+                foreach (TSqlObject referenced in child.GetReferenced(DacQueryScopes.All))
+                    yield return referenced;
+            }
+        }
+
+        private static string? GetFullPathOrNull(string? path)
+        {
+            if (string.IsNullOrEmpty(path))
+                return null;
+            try
+            {
+                return System.IO.Path.GetFullPath(path);
+            }
+            catch (Exception)
+            {
+                return path;
+            }
         }
 
         /// <summary>

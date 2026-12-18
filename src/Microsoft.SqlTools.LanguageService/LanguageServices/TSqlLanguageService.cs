@@ -2255,10 +2255,10 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
             }
 
             // Each candidate file has every identifier with this name rewritten. A file that also uses
-            // another table's column of the same name (e.g. a foreign key to it) would get that column
-            // renamed too, with no refactorlog entry, and publish would drop and re-create it. Treat
-            // that as ambiguous so rename refuses.
-            if (!isAmbiguousColumnOut && provider.FilesUseAnotherSameNamedColumn(qualifiedName, candidateFiles))
+            // something else with the column's name (another table's column, e.g. through a foreign key
+            // to it, or a table, schema or data type with that name) would get that renamed too, with no
+            // refactorlog entry. Treat that as ambiguous so rename refuses.
+            if (!isAmbiguousColumnOut && provider.FilesUseAnotherSameNamedObject(qualifiedName, candidateFiles))
                 isAmbiguousColumnOut = true;
 
             var results = new List<Location>();

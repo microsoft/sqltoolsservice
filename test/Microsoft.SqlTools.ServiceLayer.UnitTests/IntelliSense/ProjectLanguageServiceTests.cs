@@ -2494,7 +2494,7 @@ END
         }
 
         [Test]
-        public void FilesUseAnotherSameNamedColumn_FindsFilesThatAlsoUseTheOtherTablesColumn()
+        public void FilesUseAnotherSameNamedObject_FindsFilesThatAlsoUseTheOtherTablesColumn()
         {
             string dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
             string aFile = Path.Combine(dir, "a.sql");
@@ -2514,14 +2514,14 @@ END
             var provider = new TSqlModelMetadataProvider(model, "Main");
 
             // a.sql and getA.sql use only dbo.a.description
-            Assert.That(provider.FilesUseAnotherSameNamedColumn("dbo.a.description", new[] { aFile, getAFile }), Is.False);
+            Assert.That(provider.FilesUseAnotherSameNamedObject("dbo.a.description", new[] { aFile, getAFile }), Is.False);
             // copyAToB.sql also uses dbo.b.description
-            Assert.That(provider.FilesUseAnotherSameNamedColumn("dbo.a.description", new[] { aFile, getAFile, copyFile }), Is.True);
+            Assert.That(provider.FilesUseAnotherSameNamedObject("dbo.a.description", new[] { aFile, getAFile, copyFile }), Is.True);
             // child.sql defines its own id column next to its foreign key to dbo.a.id
-            Assert.That(provider.FilesUseAnotherSameNamedColumn("dbo.a.id", new[] { aFile, childFile }), Is.True);
-            // Not a table column
-            Assert.That(provider.FilesUseAnotherSameNamedColumn("dbo.getA", new[] { aFile, copyFile }), Is.False);
-            Assert.That(provider.FilesUseAnotherSameNamedColumn("description", new[] { aFile, copyFile }), Is.False);
+            Assert.That(provider.FilesUseAnotherSameNamedObject("dbo.a.id", new[] { aFile, childFile }), Is.True);
+            // Not a column
+            Assert.That(provider.FilesUseAnotherSameNamedObject("dbo.getA", new[] { aFile, copyFile }), Is.False);
+            Assert.That(provider.FilesUseAnotherSameNamedObject("description", new[] { aFile, copyFile }), Is.False);
         }
 
         [Test]
@@ -2605,11 +2605,11 @@ END
             // The views and functions that pass the column on aren't "another" same-named column
             string[] passThroughFiles = new[] { "a.sql", "v.sql", "v2.sql", "f.sql", "readV.sql", "readV2.sql", "readF.sql" }
                 .Select(f => Path.Combine(dir, f)).ToArray();
-            Assert.That(provider.FilesUseAnotherSameNamedColumn("dbo.a.description", passThroughFiles), Is.False);
+            Assert.That(provider.FilesUseAnotherSameNamedObject("dbo.a.description", passThroughFiles), Is.False);
         }
 
         [Test]
-        public void FilesUseAnotherSameNamedColumn_FindsAViewColumnThatOnlySharesTheName()
+        public void FilesUseAnotherSameNamedObject_FindsAViewColumnThatOnlySharesTheName()
         {
             string dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
             using TSqlModel model = CreateModelWithPassThroughViews(dir);
@@ -2617,8 +2617,59 @@ END
 
             // readBoth reads a.description and constants.description; rewriting "description" there
             // would leave it reading a constants column that doesn't exist.
-            Assert.That(provider.FilesUseAnotherSameNamedColumn("dbo.a.description",
+            Assert.That(provider.FilesUseAnotherSameNamedObject("dbo.a.description",
                 new[] { Path.Combine(dir, "a.sql"), Path.Combine(dir, "readBoth.sql") }), Is.True);
+        }
+
+        [Test]
+        public void FilesUseAnotherSameNamedObject_ForAViewColumn_FindsTheTableColumnItPassesOn()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            using TSqlModel model = CreateModelWithPassThroughViews(dir);
+            var provider = new TSqlModelMetadataProvider(model, "Main");
+            string[] Files(params string[] names) => names.Select(n => Path.Combine(dir, n)).ToArray();
+
+            // Renaming dbo.v.description (F2 on a reference written as dbo.v.description) would rewrite
+            // v's SELECT description FROM dbo.a, but dbo.a.description keeps its name.
+            Assert.That(provider.FilesUseAnotherSameNamedObject("dbo.v.description",
+                Files("v.sql", "v2.sql", "readV.sql", "readV2.sql")), Is.True);
+            // A view column with its own alias can be renamed: SELECT a.description AS details
+            Assert.That(provider.FilesUseAnotherSameNamedObject("dbo.renamedView.details",
+                Files("renamedView.sql", "readRenamedView.sql")), Is.False);
+        }
+
+        [Test]
+        public void FilesUseAnotherSameNamedObject_FindsATableSchemaOrDataTypeWithTheColumnsName()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            using var model = new TSqlModel(SqlServerVersion.Sql160, new TSqlModelOptions());
+            void Add(string file, string script) => model.AddOrUpdateObjects(script, Path.Combine(dir, file), new TSqlObjectOptions());
+            string[] Files(params string[] names) => names.Select(n => Path.Combine(dir, n)).ToArray();
+            Add("a.sql",
+                "CREATE TABLE dbo.a (id INT NOT NULL PRIMARY KEY, description NVARCHAR(50) NULL);\r\nGO\r\n" +
+                "EXECUTE sp_addextendedproperty @name = N'MS_Description', @value = N'Notes', @level0type = N'SCHEMA', @level0name = N'dbo', " +
+                "@level1type = N'TABLE', @level1name = N'a', @level2type = N'COLUMN', @level2name = N'description';");
+            Add("v.sql", "CREATE VIEW dbo.v AS SELECT id, description FROM dbo.a;");
+            Add("descriptionTable.sql", "CREATE TABLE dbo.description (id INT NOT NULL);");
+            Add("readVAndTable.sql", "CREATE PROCEDURE dbo.readVAndTable AS SELECT v.description, d.id FROM dbo.v AS v CROSS JOIN dbo.description AS d;");
+            Add("descriptionSchema.sql", "CREATE SCHEMA [description];");
+            Add("inSchema.sql", "CREATE TABLE [description].t (id INT NOT NULL);");
+            Add("readSchema.sql", "CREATE PROCEDURE dbo.readSchema AS SELECT t.id, a.description FROM [description].t AS t CROSS JOIN dbo.a AS a;");
+            Add("status.sql", "CREATE TABLE dbo.Status (Id INT NOT NULL PRIMARY KEY);");
+            Add("orders.sql", "CREATE TABLE dbo.Orders (Id INT NOT NULL PRIMARY KEY, Status INT NULL REFERENCES dbo.Status (Id), [date] DATE NOT NULL, Total INT NULL);");
+            var provider = new TSqlModelMetadataProvider(model, "Main");
+
+            // The column's own extended property follows the rename.
+            Assert.That(provider.FilesUseAnotherSameNamedObject("dbo.a.description", Files("a.sql", "v.sql")), Is.False);
+            // readVAndTable reads a.description through v, and the table dbo.description.
+            Assert.That(provider.FilesUseAnotherSameNamedObject("dbo.a.description", Files("a.sql", "v.sql", "readVAndTable.sql")), Is.True);
+            // readSchema reads a.description, and a table in the schema [description].
+            Assert.That(provider.FilesUseAnotherSameNamedObject("dbo.a.description", Files("a.sql", "readSchema.sql")), Is.True);
+            // Orders.Status has a foreign key to the table dbo.Status.
+            Assert.That(provider.FilesUseAnotherSameNamedObject("dbo.Orders.Status", Files("orders.sql")), Is.True);
+            // [date] DATE: rename would rewrite the type name too.
+            Assert.That(provider.FilesUseAnotherSameNamedObject("dbo.Orders.date", Files("orders.sql")), Is.True);
+            Assert.That(provider.FilesUseAnotherSameNamedObject("dbo.Orders.Total", Files("orders.sql")), Is.False);
         }
 
         [Test]
