@@ -214,6 +214,50 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Connection
         }
 
         [Test]
+        public async Task CancelledQueryDoesNotDisposeOpeningEditConnection([Values] bool replaceOwner)
+        {
+            using var cts = new CancellationTokenSource();
+            var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var edit = new Mock<DbConnection>();
+            edit.SetupGet(c => c.State).Returns(() => opened.Task.IsCompleted ? ConnectionState.Open : ConnectionState.Closed);
+            edit.SetupGet(c => c.Database).Returns(NewDatabase);
+            edit.Setup(c => c.OpenAsync(It.IsAny<CancellationToken>())).Returns(opened.Task);
+            info.AddConnection(ConnectionType.Edit, edit.Object);
+            var opening = service.GetOrOpenConnection(info.OwnerUri, ConnectionType.Edit);
+            try
+            {
+                edit.Verify(c => c.OpenAsync(It.IsAny<CancellationToken>()), Times.Once);
+                var cleanup = service.UpdateDatabaseContextAfterQueryAsync(info, NewDatabase, cts.Token);
+                Assert.That(cleanup.IsCompleted, Is.False);
+                cts.Cancel();
+                await cleanup.WaitAsync(TimeSpan.FromSeconds(5));
+                edit.Protected().Verify("Dispose", Times.Never(), ItExpr.IsAny<bool>());
+                Assert.That(notification, Is.Null);
+                if (replaceOwner)
+                {
+                    service.OwnerToConnectionMap[info.OwnerUri] = new ConnectionInfo(factory.Object, info.OwnerUri, TestObjects.GetTestConnectionDetails());
+                }
+            }
+            finally
+            {
+                opened.SetResult();
+            }
+
+            Assert.That(await opening.WaitAsync(TimeSpan.FromSeconds(5)), Is.SameAs(edit.Object));
+            Assert.That(await info.DatabaseContextGate.WaitAsync(TimeSpan.FromSeconds(5)), Is.True);
+            info.DatabaseContextGate.Release();
+            Assert.That(info.HasConnectionType(ConnectionType.Edit), Is.True);
+            if (replaceOwner)
+            {
+                Assert.That(notification, Is.Null);
+            }
+            else
+            {
+                Assert.That(notification.Connection.DatabaseName, Is.EqualTo(NewDatabase));
+            }
+        }
+
+        [Test]
         public async Task CancelledQueryReconcilesUseWithoutMetadataIo([Values] bool cancelBeforeCleanup)
         {
             using var cts = new CancellationTokenSource();

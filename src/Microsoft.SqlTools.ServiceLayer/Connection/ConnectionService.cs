@@ -1811,40 +1811,64 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
             await requestContext.SendResult(await ChangeConnectionDatabaseContextAsync(changeDatabaseParams.OwnerUri, changeDatabaseParams.NewDatabase, true));
         }
 
-        internal async Task UpdateDatabaseContextAfterQueryAsync(ConnectionInfo info, string databaseName, CancellationToken cancellationToken)
-        {
-            if (!TryFindConnection(info.OwnerUri, out var current) || current != info)
-            {
-                return;
-            }
+        internal Task UpdateDatabaseContextAfterQueryAsync(ConnectionInfo info, string databaseName, CancellationToken cancellationToken)
+            => ChangeConnectionDatabaseContextAsync(info.OwnerUri, databaseName, false, cancellationToken, info);
 
+        private async Task ReconcileAfterGateAsync(ConnectionInfo info, Task gate)
+        {
+            await gate;
             try
             {
-                await ChangeConnectionDatabaseContextAsync(info.OwnerUri, databaseName, cancellationToken: cancellationToken);
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                // USE may have completed before cancellation, even if we never entered the context gate.
-                if (TryFindConnection(info.OwnerUri, out current) && current == info)
+                if (TryFindConnection(info.OwnerUri, out var current) && current == info)
                 {
                     await ReconcileDatabaseContextAsync(info, info.ConnectionDetails.DatabaseName);
                 }
+            }
+            finally
+            {
+                info.DatabaseContextGate.Release();
             }
         }
 
         /// <summary>
         /// Asynchronously changes the database context of a connection without blocking on token acquisition or connection open.
         /// </summary>
-        public async Task<bool> ChangeConnectionDatabaseContextAsync(
+        public Task<bool> ChangeConnectionDatabaseContextAsync(
             string ownerUri,
             string newDatabaseName,
             bool force = false,
             CancellationToken cancellationToken = default)
+            => ChangeConnectionDatabaseContextAsync(ownerUri, newDatabaseName, force, cancellationToken, null);
+
+        private async Task<bool> ChangeConnectionDatabaseContextAsync(string ownerUri, string newDatabaseName,
+            bool force, CancellationToken cancellationToken, ConnectionInfo queryConnection)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (TryFindConnection(ownerUri, out ConnectionInfo info))
+            if (queryConnection == null)
             {
-                await info.DatabaseContextGate.WaitAsync(cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+            if (TryFindConnection(ownerUri, out ConnectionInfo info) && (queryConnection == null || info == queryConnection))
+            {
+                try
+                {
+                    await info.DatabaseContextGate.WaitAsync(cancellationToken);
+                }
+                catch (OperationCanceledException) when (queryConnection != null && cancellationToken.IsCancellationRequested)
+                {
+                    // USE may already have changed the primary. Queue local recovery behind any
+                    // ongoing open, without keeping the cancelled query busy waiting for that I/O.
+                    Task gate = info.DatabaseContextGate.WaitAsync();
+                    if (gate.IsCompletedSuccessfully)
+                    {
+                        await ReconcileAfterGateAsync(info, gate);
+                    }
+                    else
+                    {
+                        _ = ReconcileAfterGateAsync(info, gate).ContinueWithOnFaulted(t =>
+                            Logger.Warning($"Failed to reconcile database context for {ownerUri}: {t.Exception}"));
+                    }
+                    return false;
+                }
                 string previousDatabase = null;
                 bool notificationAttempted = false;
                 try
@@ -1917,6 +1941,10 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
                     }
                     if (e is OperationCanceledException && cancellationToken.IsCancellationRequested)
                     {
+                        if (queryConnection != null)
+                        {
+                            return false;
+                        }
                         throw;
                     }
                     Logger.Error($"Failed to change database context to [{newDatabaseName}] for OwnerUri [{ownerUri}]: {e}");
