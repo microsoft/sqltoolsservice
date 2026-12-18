@@ -1953,6 +1953,13 @@ END
             "    Region NVARCHAR(50)\n" +
             ");";  
 
+        // A table whose own CustomerId column has a foreign key to dbo.Customers.CustomerId.
+        private const string CustomerNotesTableScript =
+            "CREATE TABLE dbo.CustomerNotes (\n" +
+            "    NoteId INT PRIMARY KEY,\n" +
+            "    CustomerId INT NOT NULL REFERENCES dbo.Customers (CustomerId)\n" +
+            ");";
+
         // Sequence — a schema-level object. Line 0: "CREATE SEQUENCE dbo.OrderNumbers"
         // "CREATE SEQUENCE dbo." is 20 chars, so "OrderNumbers" starts at char 20.
         private const string SequenceScript =
@@ -2048,7 +2055,8 @@ END
         private void LoadAllFilesIntoWorkspace(
             bool includeMemOptTable = false,
             bool includeSalesSchema = false,
-            bool includeSequenceAndTrigger = false)
+            bool includeSequenceAndTrigger = false,
+            bool includeCustomerNotes = false)
         {
             var entriesList = new System.Collections.Generic.List<(string Path, string Content)>
             {
@@ -2067,6 +2075,11 @@ END
             {
                 entriesList.Add((Path: "Schemas/sales.sql", Content: SalesSchemaScript));
                 entriesList.Add((Path: "Tables/SalesCustomers.sql", Content: SalesCustomersTableScript));
+            }
+
+            if (includeCustomerNotes)
+            {
+                entriesList.Add((Path: "Tables/CustomerNotes.sql", Content: CustomerNotesTableScript));
             }
 
             if (includeSequenceAndTrigger)
@@ -2443,6 +2456,72 @@ END
                 $"sales.Customers.CustomerId must not be renamed. Keys: {string.Join(", ", files)}");
             Assert.That(files.Any(f => f.Contains("Customers.sql") && !f.Contains("SalesCustomers") && !f.Contains("GetCustomer") && !f.Contains("ListCustomers")), Is.True,
                 $"The dbo.Customers definition should be renamed. Keys: {string.Join(", ", files)}");
+        }
+
+        [Test]
+        public async Task HandleRenameRequest_ColumnWithSameNamedForeignKeyColumn_IsRefused()
+        {
+            // dbo.CustomerNotes.CustomerId has a foreign key to dbo.Customers.CustomerId. Renaming
+            // dbo.Customers.CustomerId changes CustomerNotes.sql (it references the column), and
+            // rewriting "CustomerId" there would also rename CustomerNotes' own column with no
+            // refactorlog entry, so publish would drop and re-create it. Rename must refuse.
+            // Added here, not in SetUp, so the other tests' model doesn't have the foreign key.
+            _project.SqlObjectScripts.Add(
+                new SqlObjectScript(Path.Combine("Tables", "CustomerNotes.sql")), CustomerNotesTableScript);
+            _model.AddOrUpdateObjects(
+                CustomerNotesTableScript, Path.Combine(_projectDir, "Tables", "CustomerNotes.sql"), new TSqlObjectOptions());
+            LoadAllFilesIntoWorkspace(includeCustomerNotes: true);
+
+            SqlSymbolRenameResponse result = null;
+            var ctx = new Mock<RequestContext<SqlSymbolRenameResponse>>();
+            ctx.Setup(rc => rc.SendResult(It.IsAny<SqlSymbolRenameResponse>()))
+               .Returns<SqlSymbolRenameResponse>(r => { result = r; return Task.FromResult(0); });
+
+            // Cursor on "CustomerId" in Customers.sql line 1: "    CustomerId INT PRIMARY KEY,"
+            await _langService.HandleSqlRenameRequest(
+                new SqlSymbolRenameParams
+                {
+                    TextDocument = new TextDocumentIdentifier { Uri = GetFileUri("Tables/Customers.sql") },
+                    Position = new Position { Line = 1, Character = 6 },
+                    NewName = "ClientId"
+                },
+                ctx.Object);
+
+            Assert.That(result, Is.Not.Null);
+            Assert.That(result.Message, Is.EqualTo(LanguageServiceSR.RenameAmbiguousColumn));
+            Assert.That(result.Changes, Is.Null.Or.Empty, "Nothing should be renamed when the rename is refused");
+            Assert.That(result.RefactorLogContent, Is.Null.Or.Empty, "No refactorlog entry should be written when the rename is refused");
+        }
+
+        [Test]
+        public void FilesUseAnotherSameNamedColumn_FindsFilesThatAlsoUseTheOtherTablesColumn()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            string aFile = Path.Combine(dir, "a.sql");
+            string bFile = Path.Combine(dir, "b.sql");
+            string getAFile = Path.Combine(dir, "getA.sql");
+            string copyFile = Path.Combine(dir, "copyAToB.sql");
+            string childFile = Path.Combine(dir, "child.sql");
+
+            using var model = new TSqlModel(SqlServerVersion.Sql160, new TSqlModelOptions());
+            model.AddOrUpdateObjects("CREATE TABLE dbo.a (id INT NOT NULL PRIMARY KEY, description NVARCHAR(50) NULL);", aFile, new TSqlObjectOptions());
+            model.AddOrUpdateObjects("CREATE TABLE dbo.b (id INT NOT NULL, description NVARCHAR(50) NULL);", bFile, new TSqlObjectOptions());
+            model.AddOrUpdateObjects("CREATE PROCEDURE dbo.getA AS SELECT id, description FROM dbo.a;", getAFile, new TSqlObjectOptions());
+            model.AddOrUpdateObjects(
+                "CREATE PROCEDURE dbo.copyAToB AS INSERT dbo.b (id, description) SELECT id, description FROM dbo.a;",
+                copyFile, new TSqlObjectOptions());
+            model.AddOrUpdateObjects("CREATE TABLE dbo.child (id INT NOT NULL, aId INT NULL REFERENCES dbo.a (id));", childFile, new TSqlObjectOptions());
+            var provider = new TSqlModelMetadataProvider(model, "Main");
+
+            // a.sql and getA.sql use only dbo.a.description
+            Assert.That(provider.FilesUseAnotherSameNamedColumn("dbo.a.description", new[] { aFile, getAFile }), Is.False);
+            // copyAToB.sql also uses dbo.b.description
+            Assert.That(provider.FilesUseAnotherSameNamedColumn("dbo.a.description", new[] { aFile, getAFile, copyFile }), Is.True);
+            // child.sql defines its own id column next to its foreign key to dbo.a.id
+            Assert.That(provider.FilesUseAnotherSameNamedColumn("dbo.a.id", new[] { aFile, childFile }), Is.True);
+            // Not a table column
+            Assert.That(provider.FilesUseAnotherSameNamedColumn("dbo.getA", new[] { aFile, copyFile }), Is.False);
+            Assert.That(provider.FilesUseAnotherSameNamedColumn("description", new[] { aFile, copyFile }), Is.False);
         }
 
         [Test]

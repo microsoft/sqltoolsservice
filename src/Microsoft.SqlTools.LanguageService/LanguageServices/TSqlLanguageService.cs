@@ -2140,8 +2140,9 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
         /// <param name="providerOut">The <see cref="TSqlModelMetadataProvider"/> resolved for the project; null on failure.</param>
         /// <param name="tokenTextOut">The bare (unbracketed) token text at the cursor; null on failure.</param>
         /// <param name="isAmbiguousColumnOut">
-        /// <c>true</c> when the name is an unqualified column that several tables share and the
-        /// file does not single one out. The returned locations then cover every same-named column.
+        /// <c>true</c> when the name is a column that several tables share and either the file does
+        /// not single one out (the returned locations then cover every same-named column), or a file
+        /// with locations also uses another table's column of that name.
         /// </param>
         internal Location[] FindProjectSymbolLocations(
             string fileUri, int line0, int col0,
@@ -2252,6 +2253,13 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
                     return Array.Empty<Location>();
                 }
             }
+
+            // Each candidate file has every identifier with this name rewritten. A file that also uses
+            // another table's column of the same name (e.g. a foreign key to it) would get that column
+            // renamed too, with no refactorlog entry, and publish would drop and re-create it. Treat
+            // that as ambiguous so rename refuses.
+            if (!isAmbiguousColumnOut && provider.FilesUseAnotherSameNamedColumn(qualifiedName, candidateFiles))
+                isAmbiguousColumnOut = true;
 
             var results = new List<Location>();
             foreach (string filePath in candidateFiles)

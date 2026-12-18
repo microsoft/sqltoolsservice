@@ -644,13 +644,7 @@ namespace Microsoft.SqlTools.SqlCore.IntelliSense
             if (string.IsNullOrEmpty(columnName) || columnName.IndexOf('.') >= 0)
                 return null;
 
-            // Only table columns: a view or function that selects the column exposes a column of
-            // the same name, and that file would otherwise "define" it.
-            List<TSqlObject> candidates = _model.GetObjects(DacQueryScopes.UserDefined, ModelSchema.Table)
-                .SelectMany(GetColumnChildren)
-                .Where(c => c.Name?.Parts != null && c.Name.Parts.Count >= 2 &&
-                    string.Equals(c.Name.Parts[c.Name.Parts.Count - 1], columnName, StringComparison.OrdinalIgnoreCase))
-                .ToList();
+            List<TSqlObject> candidates = GetTableColumnsNamed(columnName);
             if (candidates.Count == 0)
                 return null;
 
@@ -683,6 +677,63 @@ namespace Microsoft.SqlTools.SqlCore.IntelliSense
             }
 
             return string.Join(".", candidates[0].Name.Parts);
+        }
+
+        /// <summary>
+        /// Whether any of <paramref name="filePaths"/> defines or references a table column that has
+        /// the same name as the table column <paramref name="columnFullName"/> (e.g.
+        /// "dbo.Customers.CustomerId") but belongs to another table, for example through a foreign
+        /// key to it. Rename rewrites every identifier with the old name in the files it changes, so
+        /// in such a file it would also rename the other table's column, with no refactorlog entry
+        /// for it, and publish would drop and re-create that column.
+        /// </summary>
+        /// <param name="columnFullName">Full name of the column being renamed.</param>
+        /// <param name="filePaths">The files the rename would change.</param>
+        /// <returns><c>false</c> when <paramref name="columnFullName"/> isn't a table column.</returns>
+        public bool FilesUseAnotherSameNamedColumn(string columnFullName, IEnumerable<string> filePaths)
+        {
+            if (string.IsNullOrEmpty(columnFullName) || filePaths == null)
+                return false;
+
+            int lastDot = columnFullName.LastIndexOf('.');
+            if (lastDot <= 0 || lastDot == columnFullName.Length - 1)
+                return false;
+
+            List<TSqlObject> sameNamed = GetTableColumnsNamed(columnFullName.Substring(lastDot + 1));
+            bool IsTheColumn(TSqlObject c) =>
+                string.Equals(string.Join(".", c.Name.Parts), columnFullName, StringComparison.OrdinalIgnoreCase);
+            if (!sameNamed.Any(IsTheColumn))
+                return false;
+
+            List<string> files = filePaths.Where(f => !string.IsNullOrEmpty(f)).ToList();
+            foreach (TSqlObject other in sameNamed.Where(c => !IsTheColumn(c)))
+            {
+                if (files.Any(f => IsSameFile(f, GetColumnSourceFile(other))))
+                    return true;
+
+                foreach (TSqlObject dependent in other.GetReferencing(DacQueryScopes.All))
+                {
+                    string? dependentFile = dependent.GetSourceInformation()?.SourceName;
+                    if (files.Any(f => IsSameFile(f, dependentFile)))
+                        return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Table columns named <paramref name="columnName"/>, in every table. Only table columns: a
+        /// view or function that selects the column exposes a column of the same name, and that
+        /// file would otherwise "define" it.
+        /// </summary>
+        private List<TSqlObject> GetTableColumnsNamed(string columnName)
+        {
+            return _model.GetObjects(DacQueryScopes.UserDefined, ModelSchema.Table)
+                .SelectMany(GetColumnChildren)
+                .Where(c => c.Name?.Parts != null && c.Name.Parts.Count >= 2 &&
+                    string.Equals(c.Name.Parts[c.Name.Parts.Count - 1], columnName, StringComparison.OrdinalIgnoreCase))
+                .ToList();
         }
 
         /// <summary>
