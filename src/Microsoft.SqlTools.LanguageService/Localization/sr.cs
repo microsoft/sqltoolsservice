@@ -167,6 +167,14 @@ namespace Microsoft.SqlTools.LanguageService
             }
         }
 
+        public static string RenameAmbiguousColumn
+        {
+            get
+            {
+                return Keys.GetString(Keys.RenameAmbiguousColumn);
+            }
+        }
+
         public static string WorkspaceServiceBufferPositionOutOfOrder(int sLine, int sCol, int eLine, int eCol)
         {
             return Keys.GetString(Keys.WorkspaceServiceBufferPositionOutOfOrder, sLine, sCol, eLine, eCol);
@@ -355,6 +363,9 @@ namespace Microsoft.SqlTools.LanguageService
 
 
             public const string RenameNotSupported = "RenameNotSupported";
+
+
+            public const string RenameAmbiguousColumn = "RenameAmbiguousColumn";
 
 
             public const string ParameterizationDetails = "ParameterizationDetails";

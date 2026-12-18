@@ -620,6 +620,101 @@ namespace Microsoft.SqlTools.SqlCore.IntelliSense
         }
 
         /// <summary>
+        /// Resolves an unqualified column name (e.g. "description") to the single column it denotes
+        /// when read from <paramref name="filePath"/>, and returns that column's full name (e.g.
+        /// "dbo.a.description").
+        /// <para>
+        /// Several tables can have a column with the same name, and an unqualified lookup would
+        /// match all of them. The column is chosen in this order: the only table column with that
+        /// name in the model; the only one defined in <paramref name="filePath"/> (the cursor is on a
+        /// <c>CREATE TABLE</c> column); the only one referenced by an object defined in
+        /// <paramref name="filePath"/> (the cursor is in a query on that table).
+        /// </para>
+        /// </summary>
+        /// <param name="columnName">The unqualified column name.</param>
+        /// <param name="filePath">Path of the project file the name was read from.</param>
+        /// <param name="isAmbiguous">
+        /// <c>true</c> when more than one column matches and the file does not single one out.
+        /// </param>
+        /// <returns>The column's full name, or <c>null</c> when no single column matches.</returns>
+        public string? ResolveUnqualifiedColumnName(string columnName, string? filePath, out bool isAmbiguous)
+        {
+            isAmbiguous = false;
+            if (string.IsNullOrEmpty(columnName) || columnName.IndexOf('.') >= 0)
+                return null;
+
+            // Only table columns: a view or function that selects the column exposes a column of
+            // the same name, and that file would otherwise "define" it.
+            List<TSqlObject> candidates = _model.GetObjects(DacQueryScopes.UserDefined, ModelSchema.Table)
+                .SelectMany(GetColumnChildren)
+                .Where(c => c.Name?.Parts != null && c.Name.Parts.Count >= 2 &&
+                    string.Equals(c.Name.Parts[c.Name.Parts.Count - 1], columnName, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (candidates.Count == 0)
+                return null;
+
+            if (candidates.Count > 1)
+            {
+                List<TSqlObject> narrowed = candidates
+                    .Where(c => IsSameFile(GetColumnSourceFile(c), filePath))
+                    .ToList();
+                if (narrowed.Count != 1)
+                {
+                    narrowed = candidates
+                        .Where(c => c.GetReferencing(DacQueryScopes.All)
+                            .Any(dep => IsSameFile(dep.GetSourceInformation()?.SourceName, filePath)))
+                        .ToList();
+                }
+
+                if (narrowed.Count != 1)
+                {
+                    isAmbiguous = true;
+                    return null;
+                }
+
+                candidates = narrowed;
+            }
+
+            return string.Join(".", candidates[0].Name.Parts);
+        }
+
+        /// <summary>
+        /// Returns the source file of <paramref name="column"/>, or of its parent object when DacFx
+        /// reports no source for the column itself.
+        /// </summary>
+        private string? GetColumnSourceFile(TSqlObject column)
+        {
+            string? source = column.GetSourceInformation()?.SourceName;
+            if (source != null)
+                return source;
+
+            string parentName = string.Join(".", column.Name.Parts.Take(column.Name.Parts.Count - 1));
+            lock (_sourceLock)
+            {
+                return _sourceLocations.TryGetValue(parentName, out SourceInformation? parentSi)
+                    ? parentSi?.SourceName
+                    : null;
+            }
+        }
+
+        private static bool IsSameFile(string? path1, string? path2)
+        {
+            if (string.IsNullOrEmpty(path1) || string.IsNullOrEmpty(path2))
+                return false;
+            try
+            {
+                return string.Equals(
+                    System.IO.Path.GetFullPath(path1),
+                    System.IO.Path.GetFullPath(path2),
+                    StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception)
+            {
+                return string.Equals(path1, path2, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        /// <summary>
         /// Tries to retrieve the four strings needed to write a DacFx <c>.refactorlog</c> entry
         /// for a rename operation.<br/>
         /// Handles two cases:

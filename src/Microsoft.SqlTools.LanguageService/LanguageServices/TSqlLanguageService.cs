@@ -2139,15 +2139,21 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
         /// <param name="qualifiedNameOut">The resolved schema-qualified name (e.g. "dbo.Customers") used for refactorlog lookup; null on failure.</param>
         /// <param name="providerOut">The <see cref="TSqlModelMetadataProvider"/> resolved for the project; null on failure.</param>
         /// <param name="tokenTextOut">The bare (unbracketed) token text at the cursor; null on failure.</param>
+        /// <param name="isAmbiguousColumnOut">
+        /// <c>true</c> when the name is an unqualified column that several tables share and the
+        /// file does not single one out. The returned locations then cover every same-named column.
+        /// </param>
         internal Location[] FindProjectSymbolLocations(
             string fileUri, int line0, int col0,
             out string qualifiedNameOut,
             out TSqlModelMetadataProvider providerOut,
-            out string tokenTextOut)
+            out string tokenTextOut,
+            out bool isAmbiguousColumnOut)
         {
             qualifiedNameOut = null;
             providerOut = null;
             tokenTextOut = null;
+            isAmbiguousColumnOut = false;
 
             if (ShouldSkipIntellisense(fileUri))
                 return null;
@@ -2201,6 +2207,19 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
             // MetadataDisplayInfoProvider is not available (FindCompletions would return nothing).
             qualifiedName ??= provider.FindQualifiedNameByLastPart(tokenText) ?? tokenText;
 
+            // A name that is still unqualified is a column (e.g. "description"). Same-named
+            // columns in other tables would all match it, so pin it to the one column this file
+            // defines or references (e.g. "dbo.a.description"). If the file doesn't single one out,
+            // keep the old behavior for Find All References and let rename refuse.
+            if (qualifiedName.IndexOf('.') < 0)
+            {
+                string columnName = provider.ResolveUnqualifiedColumnName(
+                    qualifiedName, scriptFile.FilePath, out bool isAmbiguousColumn);
+                if (columnName != null)
+                    qualifiedName = columnName;
+                isAmbiguousColumnOut = isAmbiguousColumn;
+            }
+
             // Step 3: collect candidate files via DacFx dependency graph
             var candidateFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -2249,7 +2268,7 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
 
         // Overload for callers that only need the locations (references handler, tests).
         internal Location[] FindProjectSymbolLocations(string fileUri, int line0, int col0)
-            => FindProjectSymbolLocations(fileUri, line0, col0, out _, out _, out _);
+            => FindProjectSymbolLocations(fileUri, line0, col0, out _, out _, out _, out _);
 
         /// <summary>
         /// Reparses a project file if it changed since its last parse. Call before
@@ -2364,13 +2383,22 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
                 renameParams.Position.Character,
                 out string qualifiedName,
                 out TSqlModelMetadataProvider provider,
-                out string tokenText);
+                out string tokenText,
+                out bool isAmbiguousColumn);
 
             if (locations == null)
             {
                 // File is not a project file — client's prepareRename already handles this
                 // with the standard "open a project" message.
                 await requestContext.SendResult(null);
+                return;
+            }
+
+            // Renaming every same-named column would silently rename columns of other tables, and
+            // publishing would then drop and re-create them (data loss), so refuse instead.
+            if (isAmbiguousColumn)
+            {
+                await requestContext.SendResult(new SqlSymbolRenameResponse { Message = SR.RenameAmbiguousColumn });
                 return;
             }
 
@@ -2485,7 +2513,8 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
                 moveParams.Position.Character,
                 out string qualifiedName,
                 out TSqlModelMetadataProvider provider,
-                out string tokenText);
+                out string tokenText,
+                out _);
 
             if (locations == null || locations.Length == 0 || provider == null || qualifiedName == null)
             {

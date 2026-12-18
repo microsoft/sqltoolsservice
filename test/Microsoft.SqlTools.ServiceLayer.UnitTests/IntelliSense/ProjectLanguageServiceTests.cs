@@ -2374,6 +2374,107 @@ END
             Assert.That(parentElementType, Is.Null);
         }
 
+        // ── Same-named columns in different tables ───────────────────────────
+        // dbo.Customers and sales.Customers both have a CustomerId column. Renaming one of them
+        // must not touch the other table, its references or its refactorlog entry; otherwise
+        // publish drops and re-creates the other column and its data is lost (vscode-mssql #23353).
+
+        [Test]
+        public async Task HandleRenameRequest_ColumnDefinition_DoesNotRenameSameNamedColumnInOtherTable()
+        {
+            LoadAllFilesIntoWorkspace(includeSalesSchema: true);
+
+            SqlSymbolRenameResponse result = null;
+            var ctx = new Mock<RequestContext<SqlSymbolRenameResponse>>();
+            ctx.Setup(rc => rc.SendResult(It.IsAny<SqlSymbolRenameResponse>()))
+               .Returns<SqlSymbolRenameResponse>(r => { result = r; return Task.FromResult(0); });
+
+            // Cursor on "CustomerId" in Customers.sql line 1: "    CustomerId INT PRIMARY KEY,"
+            await _langService.HandleSqlRenameRequest(
+                new SqlSymbolRenameParams
+                {
+                    TextDocument = new TextDocumentIdentifier { Uri = GetFileUri("Tables/Customers.sql") },
+                    Position = new Position { Line = 1, Character = 6 },
+                    NewName = "ClientId"
+                },
+                ctx.Object);
+
+            Assert.That(result, Is.Not.Null);
+            Assert.That(result.Message, Is.Null, $"Rename should not be refused. Got: {result.Message}");
+            Assert.That(result.Changes, Is.Not.Null.And.Not.Empty);
+
+            var files = result.Changes.Keys.ToList();
+            Assert.That(files.Any(f => f.Contains("SalesCustomers.sql")), Is.False,
+                $"sales.Customers.CustomerId must not be renamed. Keys: {string.Join(", ", files)}");
+            Assert.That(files.Any(f => f.Contains("GetCustomer.sql")), Is.True,
+                $"GetCustomer.sql references dbo.Customers.CustomerId. Keys: {string.Join(", ", files)}");
+
+            XNamespace ns = "http://schemas.microsoft.com/sqlserver/dac/Serialization/2012/02";
+            XElement operation = XDocument.Parse(result.RefactorLogContent).Root.Elements(ns + "Operation").Last();
+            string elementName = operation.Elements(ns + "Property")
+                .FirstOrDefault(prop => (string)prop.Attribute("Name") == "ElementName")?.Attribute("Value")?.Value;
+            Assert.That(elementName, Is.EqualTo("[dbo].[Customers].[CustomerId]"));
+        }
+
+        [Test]
+        public async Task HandleRenameRequest_ColumnInQuery_ResolvesToTheTableTheFileReferences()
+        {
+            LoadAllFilesIntoWorkspace(includeSalesSchema: true);
+
+            SqlSymbolRenameResponse result = null;
+            var ctx = new Mock<RequestContext<SqlSymbolRenameResponse>>();
+            ctx.Setup(rc => rc.SendResult(It.IsAny<SqlSymbolRenameResponse>()))
+               .Returns<SqlSymbolRenameResponse>(r => { result = r; return Task.FromResult(0); });
+
+            // Cursor on "CustomerId" in GetCustomer.sql line 4: "    SELECT CustomerId, CustomerName"
+            await _langService.HandleSqlRenameRequest(
+                new SqlSymbolRenameParams
+                {
+                    TextDocument = new TextDocumentIdentifier { Uri = GetFileUri("StoredProcedures/GetCustomer.sql") },
+                    Position = new Position { Line = 4, Character = 13 },
+                    NewName = "ClientId"
+                },
+                ctx.Object);
+
+            Assert.That(result, Is.Not.Null);
+            Assert.That(result.Message, Is.Null, $"Rename should not be refused. Got: {result.Message}");
+            var files = result.Changes.Keys.ToList();
+            Assert.That(files.Any(f => f.Contains("SalesCustomers.sql")), Is.False,
+                $"sales.Customers.CustomerId must not be renamed. Keys: {string.Join(", ", files)}");
+            Assert.That(files.Any(f => f.Contains("Customers.sql") && !f.Contains("SalesCustomers") && !f.Contains("GetCustomer") && !f.Contains("ListCustomers")), Is.True,
+                $"The dbo.Customers definition should be renamed. Keys: {string.Join(", ", files)}");
+        }
+
+        [Test]
+        public void ResolveUnqualifiedColumnName_PicksTheColumnTheFileDefinesOrReferences()
+        {
+            string dir = Path.GetTempPath();
+            string aFile = Path.Combine(dir, "a.sql");
+            string bFile = Path.Combine(dir, "b.sql");
+            string getAFile = Path.Combine(dir, "getA.sql");
+            string copyFile = Path.Combine(dir, "copyAToB.sql");
+
+            using var model = new TSqlModel(SqlServerVersion.Sql160, new TSqlModelOptions());
+            model.AddOrUpdateObjects("CREATE TABLE dbo.a (id INT NOT NULL, description NVARCHAR(50) NULL);", aFile, new TSqlObjectOptions());
+            model.AddOrUpdateObjects("CREATE TABLE dbo.b (id INT NOT NULL, description NVARCHAR(50) NULL);", bFile, new TSqlObjectOptions());
+            model.AddOrUpdateObjects("CREATE PROCEDURE dbo.getA AS SELECT id, description FROM dbo.a;", getAFile, new TSqlObjectOptions());
+            model.AddOrUpdateObjects(
+                "CREATE PROCEDURE dbo.copyAToB AS INSERT dbo.b (id, description) SELECT id, description FROM dbo.a;",
+                copyFile, new TSqlObjectOptions());
+            var provider = new TSqlModelMetadataProvider(model, "Main");
+
+            Assert.That(provider.ResolveUnqualifiedColumnName("description", aFile, out bool ambiguous), Is.EqualTo("dbo.a.description"));
+            Assert.That(ambiguous, Is.False);
+            Assert.That(provider.ResolveUnqualifiedColumnName("description", bFile, out ambiguous), Is.EqualTo("dbo.b.description"));
+            Assert.That(ambiguous, Is.False);
+            Assert.That(provider.ResolveUnqualifiedColumnName("description", getAFile, out ambiguous), Is.EqualTo("dbo.a.description"));
+            Assert.That(ambiguous, Is.False);
+
+            // copyAToB references both columns, so the name alone can't say which one is meant.
+            Assert.That(provider.ResolveUnqualifiedColumnName("description", copyFile, out ambiguous), Is.Null);
+            Assert.That(ambiguous, Is.True);
+        }
+
         // ── Move to Schema (sql/moveToSchema) ────────────────────────────────
         // HandleMoveToSchemaRequest reuses FindProjectSymbolLocations to find every reference, then
         // rewrites the schema qualifier (or inserts one for unqualified names) and appends a
