@@ -1357,8 +1357,13 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.EditData
             try
             {
                 await executing.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                var primarySession = await connections.GetOrOpenConnection(Common.OwnerUri, ConnectionType.Default, false, timeout.Token);
+                Assert.That(primarySession, Is.SameAs(primary.Object), "The default session must be able to release locks held by its transaction.");
                 await connections.UpdateDatabaseContextAfterQueryAsync(info, "changed", new CancellationToken(true))
                     .WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.That(info.HasConnectionType(ConnectionType.Edit), Is.False);
+                Assert.That(info.ConnectionDetails.DatabaseName, Is.EqualTo("changed"));
                 connection.Protected().Verify("Dispose", Times.Never(), ItExpr.IsAny<bool>());
             }
             finally
@@ -1369,8 +1374,6 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.EditData
 
             response.Validate();
             edit.Verify(e => e.ApplyChanges(It.IsAny<DbDataReader>()), Times.Once);
-            Assert.That(await info.DatabaseContextGate.WaitAsync(TimeSpan.FromSeconds(5)), Is.True);
-            info.DatabaseContextGate.Release();
             connection.Protected().Verify("Dispose", Times.Once(), true);
             Assert.That(info.HasConnectionType(ConnectionType.Edit), Is.False);
         }

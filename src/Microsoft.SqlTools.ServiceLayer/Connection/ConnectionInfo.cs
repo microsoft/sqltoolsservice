@@ -57,6 +57,29 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
         // A database switch must see every connection opened with the previous database details.
         internal SemaphoreSlim DatabaseContextGate { get; } = new(1, 1);
 
+        // The gate protects acquisition and eviction, but the write can finish concurrently
+        // with eviction. Whichever side releases the lease second owns disposal.
+        private DbConnection leasedEditConnection;
+
+        internal bool IsEditConnectionLeased(DbConnection connection)
+            => connection != null && Volatile.Read(ref leasedEditConnection) == connection;
+
+        internal void LeaseEditConnection(DbConnection connection)
+        {
+            if (Interlocked.CompareExchange(ref leasedEditConnection, connection, null) != null)
+            {
+                throw new InvalidOperationException(SR.EditDataCommitInProgress);
+            }
+        }
+
+        internal void ReleaseEditConnection(DbConnection connection)
+        {
+            if (Interlocked.CompareExchange(ref leasedEditConnection, null, connection) != connection)
+            {
+                connection.Dispose();
+            }
+        }
+
         /// <summary>
         /// Returns true if the db connection is to any cloud instance
         /// </summary>

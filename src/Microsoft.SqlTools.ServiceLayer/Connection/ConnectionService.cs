@@ -1002,6 +1002,7 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
                 throw new ArgumentOutOfRangeException(SR.ConnectionServiceListDbErrorNotConnected(ownerUri));
             }
 
+            DbConnection connection;
             await connectionInfo.DatabaseContextGate.WaitAsync(cancellationToken);
             try
             {
@@ -1010,29 +1011,50 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
                     throw new ArgumentOutOfRangeException(SR.ConnectionServiceListDbErrorNotConnected(ownerUri));
                 }
 
-                if (!connectionInfo.TryGetConnection(ConnectionType.Default, out DbConnection connection))
+                if (!connectionInfo.TryGetConnection(ConnectionType.Default, out DbConnection primary))
                 {
                     throw new InvalidOperationException(SR.ConnectionServiceDbErrorDefaultNotConnected(ownerUri));
                 }
 
                 // Dedicated administrator connections can only use the default session.
+                connection = primary;
                 if (connectionType != ConnectionType.Default && !IsDedicatedAdminConnection(connectionInfo.ConnectionDetails)
                     && !connectionInfo.TryGetConnection(connectionType, out connection))
                 {
                     connection = await TryOpenConnectionForConnectionType(ownerUri, connectionType, alwaysPersistSecurity, connectionInfo, cancellationToken);
                 }
 
-                await VerifyConnectionOpenAsync(connection, cancellationToken);
-                // A database switch must not change or evict the edit session during a write.
-                if (useConnection != null)
+                if (connectionInfo.IsEditConnectionLeased(connection))
                 {
-                    await useConnection(connection);
+                    throw new InvalidOperationException(SR.EditDataCommitInProgress);
                 }
-                return connection;
+                await VerifyConnectionOpenAsync(connection, cancellationToken);
+                if (useConnection == null)
+                {
+                    return connection;
+                }
+                if (connection == primary)
+                {
+                    // A dedicated administrator connection has no independent session to lease.
+                    await useConnection(connection);
+                    return connection;
+                }
+                connectionInfo.LeaseEditConnection(connection);
             }
             finally
             {
                 connectionInfo.DatabaseContextGate.Release();
+            }
+
+            // The primary session may need to COMMIT or ROLLBACK to unblock this write.
+            try
+            {
+                await useConnection(connection);
+                return connection;
+            }
+            finally
+            {
+                connectionInfo.ReleaseEditConnection(connection);
             }
         }
 
@@ -1898,7 +1920,8 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
                         cancellationToken.ThrowIfCancellationRequested();
                         info.TryGetConnection(key, out DbConnection conn);
 
-                        if (key != ConnectionType.Default && conn != null && conn.State != ConnectionState.Open)
+                        if (key != ConnectionType.Default && conn != null && (conn.State != ConnectionState.Open
+                            || (info.IsEditConnectionLeased(conn) && conn.Database != newDatabaseName)))
                         {
                             RemoveCachedConnection(info, key, conn);
                             continue;
@@ -2014,7 +2037,14 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
         {
             if (info.ConnectionTypeToConnectionMap.TryRemove(new KeyValuePair<string, DbConnection>(key, connection)))
             {
-                connection.Dispose();
+                if (key == ConnectionType.Edit)
+                {
+                    info.ReleaseEditConnection(connection);
+                }
+                else
+                {
+                    connection.Dispose();
+                }
             }
         }
 
@@ -2088,6 +2118,11 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
 
                         if (conn != null && conn.Database != newDatabaseName && conn.State == ConnectionState.Open)
                         {
+                            if (info.IsEditConnectionLeased(conn))
+                            {
+                                RemoveCachedConnection(info, key, conn);
+                                continue;
+                            }
                             if (info.IsCloud && force)
                             {
                                 conn.Close();

@@ -214,6 +214,37 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Connection
         }
 
         [Test]
+        public async Task DatabaseSwitchDetachesLeasedEditWithoutAffectingItsReplacement()
+        {
+            var edit = new Mock<DbConnection>();
+            edit.SetupGet(c => c.State).Returns(ConnectionState.Open);
+            edit.SetupGet(c => c.Database).Returns(info.ConnectionDetails.DatabaseName);
+            info.AddConnection(ConnectionType.Edit, edit.Object);
+            using var result = CreateDatabaseContextResult();
+            var metadata = CreateMetadataConnection();
+            SetupAsyncReader(metadata, result);
+            factory.Setup(f => f.CreateSqlConnection(It.IsAny<string>(), It.IsAny<string>(), null)).Returns(metadata.Object);
+            var replacement = new Mock<DbConnection>();
+            replacement.SetupGet(c => c.State).Returns(ConnectionState.Open);
+            replacement.SetupGet(c => c.Database).Returns(NewDatabase);
+
+            await service.WithEditConnectionAsync(info.OwnerUri, CancellationToken.None, async original =>
+            {
+                Assert.That(original, Is.SameAs(edit.Object));
+                Assert.That(await service.ChangeConnectionDatabaseContextAsync(info.OwnerUri, NewDatabase)
+                    .WaitAsync(TimeSpan.FromSeconds(5)), Is.True);
+                Assert.That(info.HasConnectionType(ConnectionType.Edit), Is.False);
+                edit.Verify(c => c.ChangeDatabaseAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+                edit.Protected().Verify("Dispose", Times.Never(), ItExpr.IsAny<bool>());
+                info.AddConnection(ConnectionType.Edit, replacement.Object);
+            });
+
+            edit.Protected().Verify("Dispose", Times.Once(), true);
+            Assert.That(await service.GetOrOpenConnection(info.OwnerUri, ConnectionType.Edit), Is.SameAs(replacement.Object));
+            replacement.Protected().Verify("Dispose", Times.Never(), ItExpr.IsAny<bool>());
+        }
+
+        [Test]
         public async Task CancelledQueryDoesNotDisposeOpeningEditConnection([Values] bool replaceOwner)
         {
             using var cts = new CancellationTokenSource();
