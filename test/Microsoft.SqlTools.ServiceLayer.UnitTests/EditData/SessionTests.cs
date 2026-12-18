@@ -26,7 +26,9 @@ using Microsoft.SqlTools.ServiceLayer.Test.Common;
 using Microsoft.SqlTools.ServiceLayer.Test.Common.RequestContextMocking;
 using Microsoft.SqlTools.ServiceLayer.UnitTests.Utility;
 using Moq;
+using Moq.Protected;
 using NUnit.Framework;
+using IProtocolEndpoint = Microsoft.SqlTools.Hosting.Protocol.IProtocolEndpoint;
 
 namespace Microsoft.SqlTools.ServiceLayer.UnitTests.EditData
 {
@@ -1215,8 +1217,7 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.EditData
         {
             EditSession session = await GetBasicSession();
             session.UpdateCell(1, 0, "pending");
-            var connection = new TaskCompletionSource<DbConnection>(TaskCreationOptions.RunContinuationsAsynchronously);
-            session.StartCommit(token => connection.Task.WaitAsync(token), () => Task.CompletedTask, _ => Task.CompletedTask);
+            session.StartCommit((token, _) => Task.Delay(Timeout.Infinite, token), () => Task.CompletedTask, _ => Task.CompletedTask);
 
             try
             {
@@ -1320,6 +1321,58 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.EditData
 
             // ... The edit cache should not be empty
             Assert.That(s.EditCache, Is.Not.Empty);
+        }
+
+        [Test]
+        public async Task CancelledQueryDefersStaleEditConnectionDisposalUntilCommitFinishes()
+        {
+            EditSession session = await GetBasicSession();
+            var executing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var output = new TaskCompletionSource<DbDataReader>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var command = new Mock<DbCommand>();
+            command.Protected().Setup<Task<DbDataReader>>("ExecuteDbDataReaderAsync",
+                ItExpr.IsAny<CommandBehavior>(), ItExpr.IsAny<CancellationToken>())
+                .Callback(() => executing.SetResult()).Returns(output.Task);
+            var edit = new Mock<RowEditBase> { CallBase = true };
+            var connection = new Mock<DbConnection>();
+            connection.SetupGet(c => c.State).Returns(ConnectionState.Open);
+            connection.SetupGet(c => c.Database).Returns("original");
+            edit.Setup(e => e.GetCommand(connection.Object)).Returns(command.Object);
+            session.EditCache[0] = edit.Object;
+
+            var primary = new Mock<DbConnection>();
+            primary.SetupGet(c => c.State).Returns(ConnectionState.Open);
+            primary.SetupGet(c => c.Database).Returns("changed");
+            var factory = new Mock<ISqlConnectionFactory>();
+            var connections = new ConnectionService(factory.Object) { ServiceHost = Mock.Of<IProtocolEndpoint>() };
+            var info = new ConnectionInfo(factory.Object, Common.OwnerUri, TestObjects.GetTestConnectionDetails());
+            info.ConnectionDetails.DatabaseName = "original";
+            info.AddConnection(ConnectionType.Default, primary.Object);
+            info.AddConnection(ConnectionType.Edit, connection.Object);
+            connections.OwnerToConnectionMap[Common.OwnerUri] = info;
+            var service = new EditDataService(null, connections, null);
+            service.ActiveSessions[Common.OwnerUri] = session;
+            var response = new EventFlowValidator<EditCommitResult>().AddResultValidation(Assert.NotNull).Complete();
+            await service.HandleCommitRequest(new EditCommitParams { OwnerUri = Common.OwnerUri }, response.Object);
+            try
+            {
+                await executing.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                await connections.UpdateDatabaseContextAfterQueryAsync(info, "changed", new CancellationToken(true))
+                    .WaitAsync(TimeSpan.FromSeconds(5));
+                connection.Protected().Verify("Dispose", Times.Never(), ItExpr.IsAny<bool>());
+            }
+            finally
+            {
+                output.SetResult(new Mock<DbDataReader>().Object);
+                await session.CommitTask.WaitAsync(TimeSpan.FromSeconds(5));
+            }
+
+            response.Validate();
+            edit.Verify(e => e.ApplyChanges(It.IsAny<DbDataReader>()), Times.Once);
+            Assert.That(await info.DatabaseContextGate.WaitAsync(TimeSpan.FromSeconds(5)), Is.True);
+            info.DatabaseContextGate.Release();
+            connection.Protected().Verify("Dispose", Times.Once(), true);
+            Assert.That(info.HasConnectionType(ConnectionType.Edit), Is.False);
         }
 
         [Test]

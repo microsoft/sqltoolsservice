@@ -55,6 +55,8 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData
 
         public delegate Task<DbConnection> Connector();
 
+        internal delegate Task CommitConnector(CancellationToken token, Func<DbConnection, Task> commit);
+
         public delegate Task<EditSessionQueryExecutionState> QueryRunner(string query);
 
         /// <summary>
@@ -251,10 +253,10 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData
             ThrowIfNotInitialized();
 
             Validate.IsNotNull(nameof(connection), connection);
-            StartCommit(_ => Task.FromResult(connection), successHandler, errorHandler);
+            StartCommit((_, commit) => commit(connection), successHandler, errorHandler);
         }
 
-        internal void StartCommit(Func<CancellationToken, Task<DbConnection>> connector,
+        internal void StartCommit(CommitConnector connector,
             Func<Task> successHandler, Func<Exception, Task> errorHandler)
         {
             Validate.IsNotNull(nameof(connector), connector);
@@ -634,7 +636,7 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData
         }
 
         private async Task CommitEditsInternal(
-            Func<CancellationToken, Task<DbConnection>> connector,
+            CommitConnector connector,
             Func<Task> successHandler,
             Func<Exception, Task> errorHandler,
             CancellationTokenSource cts)
@@ -645,8 +647,27 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData
                 // Publish the commit task and release the session lock before invoking the connector.
                 await Task.Yield();
                 cancellationToken.ThrowIfCancellationRequested();
-                // Wait for the provider to finish unwinding before a retry can reuse the connection.
-                DbConnection connection = await connector(cancellationToken);
+                await connector(cancellationToken, ApplyEditsAsync);
+                await successHandler();
+            }
+            catch (Exception e)
+            {
+                await errorHandler(e);
+            }
+            finally
+            {
+                lock (sessionLock)
+                {
+                    if (ReferenceEquals(commitCancellationSource, cts))
+                    {
+                        commitCancellationSource = null;
+                    }
+                }
+                cts.Dispose();
+            }
+
+            async Task ApplyEditsAsync(DbConnection connection)
+            {
                 cancellationToken.ThrowIfCancellationRequested();
 
                 // @TODO: Add support for transactional commits
@@ -685,22 +706,6 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData
                     // If we succeeded in applying the changes, then remove this from the cache
                     EditCache.TryRemove(editOperation.RowId, out _);
                 }
-                await successHandler();
-            }
-            catch (Exception e)
-            {
-                await errorHandler(e);
-            }
-            finally
-            {
-                lock (sessionLock)
-                {
-                    if (ReferenceEquals(commitCancellationSource, cts))
-                    {
-                        commitCancellationSource = null;
-                    }
-                }
-                cts.Dispose();
             }
         }
 

@@ -294,8 +294,7 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData
                 EditSession editSession = GetActiveSessionOrThrow(commitParams.OwnerUri);
 
                 editSession.StartCommit(
-                    token => connectionService.GetOrOpenConnection(commitParams.OwnerUri, ConnectionType.Edit,
-                        alwaysPersistSecurity: false, cancellationToken: token),
+                    (token, commit) => connectionService.WithEditConnectionAsync(commitParams.OwnerUri, token, commit),
                     successHandler, failureHandler);
             }
             catch (Exception e)

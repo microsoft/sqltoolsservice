@@ -981,8 +981,15 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
         public virtual Task<DbConnection> GetOrOpenConnection(string ownerUri, string connectionType, bool alwaysPersistSecurity = false)
             => GetOrOpenConnection(ownerUri, connectionType, alwaysPersistSecurity, CancellationToken.None);
 
-        internal virtual async Task<DbConnection> GetOrOpenConnection(string ownerUri, string connectionType,
+        internal virtual Task<DbConnection> GetOrOpenConnection(string ownerUri, string connectionType,
             bool alwaysPersistSecurity, CancellationToken cancellationToken)
+            => GetOrOpenConnection(ownerUri, connectionType, alwaysPersistSecurity, cancellationToken, null);
+
+        internal Task WithEditConnectionAsync(string ownerUri, CancellationToken cancellationToken, Func<DbConnection, Task> commit)
+            => GetOrOpenConnection(ownerUri, ConnectionType.Edit, false, cancellationToken, commit);
+
+        private async Task<DbConnection> GetOrOpenConnection(string ownerUri, string connectionType,
+            bool alwaysPersistSecurity, CancellationToken cancellationToken, Func<DbConnection, Task> useConnection)
         {
             cancellationToken.ThrowIfCancellationRequested();
             Validate.IsNotNullOrEmptyString(nameof(ownerUri), ownerUri);
@@ -1016,6 +1023,11 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
                 }
 
                 await VerifyConnectionOpenAsync(connection, cancellationToken);
+                // A database switch must not change or evict the edit session during a write.
+                if (useConnection != null)
+                {
+                    await useConnection(connection);
+                }
                 return connection;
             }
             finally
