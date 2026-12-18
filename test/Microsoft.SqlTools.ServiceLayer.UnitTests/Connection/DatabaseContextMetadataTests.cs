@@ -225,6 +225,9 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Connection
 
             Assert.That(await service.ChangeConnectionDatabaseContextAsync(info.OwnerUri, NewDatabase), Is.False);
             Assert.That(info.ConnectionDetails.DatabaseName, Is.EqualTo(NewDatabase));
+            Assert.That(notification.Connection.DatabaseName, Is.EqualTo(NewDatabase));
+            Assert.That(notification.OwnerUri, Is.EqualTo(info.OwnerUri));
+            serviceHost.Verify(host => host.SendEvent(ConnectionChangedNotification.Type, It.IsAny<ConnectionChangedParams>()), Times.Once);
             Assert.That(info.HasConnectionType(ConnectionType.Edit), Is.False);
             edit.Protected().Verify("Dispose", Times.Once(), true);
             Assert.That(info.TryGetConnection(ConnectionType.Default, out var primary), Is.True);

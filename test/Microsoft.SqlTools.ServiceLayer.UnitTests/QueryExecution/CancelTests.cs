@@ -185,18 +185,36 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.QueryExecution
         {
             var info = Common.CreateTestConnectionInfo(null, false, false);
             var opening = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var callbackStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var release = new ManualResetEventSlim();
             var connection = new Mock<DbConnection>();
-            connection.Setup(c => c.OpenAsync(It.IsAny<CancellationToken>())).Returns((CancellationToken token) =>
+            connection.Setup(c => c.OpenAsync(It.IsAny<CancellationToken>())).Returns(async (CancellationToken token) =>
             {
+                var pending = Task.Delay(TimeSpan.FromSeconds(10), token);
+                using var registration = token.Register(() =>
+                {
+                    callbackStarted.SetResult(true);
+                    release.Wait(TimeSpan.FromSeconds(10));
+                });
                 opening.SetResult(token);
-                return Task.Delay(TimeSpan.FromSeconds(10), token);
+                await pending;
             });
             info.ConnectionTypeToConnectionMap[ConnectionType.Default] = connection.Object;
             ConnectionService.Instance.OwnerToConnectionMap[info.OwnerUri] = info;
             using var query = new Query(Constants.StandardQuery, info, new QueryExecutionSettings(), MemoryFileSystem.GetFileStreamFactory());
             query.Execute();
             var token = await opening.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            query.Cancel();
+            try
+            {
+                var cancel = Task.Run(query.Cancel);
+                await callbackStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                await cancel.WaitAsync(TimeSpan.FromSeconds(2));
+                Assert.That(query.ExecutionTask.IsCompleted, Is.False);
+            }
+            finally
+            {
+                release.Set();
+            }
             await query.ExecutionTask.WaitAsync(TimeSpan.FromSeconds(5));
 
             Assert.That(token.IsCancellationRequested, Is.True);

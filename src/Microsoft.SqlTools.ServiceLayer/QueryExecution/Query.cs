@@ -66,6 +66,7 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
         /// Cancellation token source, used for cancelling async db actions
         /// </summary>
         private readonly CancellationTokenSource cancellationSource;
+        private Task cancellationTask;
 
         /// <summary>
         /// For IDisposable implementation, whether or not this object has been disposed
@@ -404,9 +405,13 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
                 throw new InvalidOperationException(SR.QueryServiceCancelAlreadyCompleted);
             }
 
-            // Issue the cancellation token for the query
-            this.HasCancelled = true;
-            cancellationSource.Cancel();
+            lock (cancellationSource)
+            {
+                HasCancelled = true;
+                // Mark the token immediately without running blocking provider callbacks on the RPC thread.
+                cancellationTask ??= cancellationSource.CancelAsync()
+                    .ContinueWithOnFaulted(t => Logger.Warning($"Error cancelling query: {t.Exception}"));
+            }
         }
 
         /// <summary>
@@ -842,7 +847,17 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
 
             if (disposing)
             {
-                cancellationSource.Dispose();
+                lock (cancellationSource)
+                {
+                    if (cancellationTask is { IsCompleted: false })
+                    {
+                        _ = cancellationTask.ContinueWith(_ => cancellationSource.Dispose(), TaskScheduler.Default);
+                    }
+                    else
+                    {
+                        cancellationSource.Dispose();
+                    }
+                }
                 foreach (Batch b in Batches)
                 {
                     b.Dispose();

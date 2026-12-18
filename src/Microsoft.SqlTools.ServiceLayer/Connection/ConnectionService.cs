@@ -1824,6 +1824,8 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
             if (TryFindConnection(ownerUri, out ConnectionInfo info))
             {
                 await info.DatabaseContextGate.WaitAsync(cancellationToken);
+                string previousDatabase = null;
+                bool notificationAttempted = false;
                 try
                 {
                     if (!TryFindConnection(ownerUri, out var current) || current != info)
@@ -1831,6 +1833,7 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
                         throw new InvalidOperationException(SR.ConnectionServiceListDbErrorNotConnected(ownerUri));
                     }
 
+                    previousDatabase = info.ConnectionDetails.DatabaseName;
                     // A user-issued USE may already have changed the default session. Establish
                     // its context before touching secondary sessions, which can fail independently.
                     foreach (string key in info.AllConnectionTypes.OrderByDescending(key => key == ConnectionType.Default))
@@ -1879,29 +1882,22 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
                         }
                     }
 
-                    ConnectionChangedParams parameters = new ConnectionChangedParams();
-                    IConnectionSummary summary = info.ConnectionDetails;
-                    parameters.Connection = summary.Clone();
-                    parameters.OwnerUri = ownerUri;
-                    parameters.ServerInfo = await GetDatabaseContextServerInfoAsync(info, cancellationToken);
-                    await ServiceHost.SendEvent(ConnectionChangedNotification.Type, parameters);
+                    var serverInfo = await GetDatabaseContextServerInfoAsync(info, cancellationToken);
+                    notificationAttempted = true;
+                    await NotifyDatabaseChangedAsync(info, serverInfo);
                     return true;
-                }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                {
-                    ReconcileDatabaseContext(info);
-                    throw;
                 }
                 catch (Exception e)
                 {
-                    ReconcileDatabaseContext(info);
-                    Logger.Error(
-                        string.Format(
-                            "Exception caught while trying to change database context to [{0}] for OwnerUri [{1}]. Exception:{2}",
-                            newDatabaseName,
-                            ownerUri,
-                            e.ToString())
-                    );
+                    if (!notificationAttempted && TryFindConnection(ownerUri, out var current) && current == info)
+                    {
+                        await ReconcileDatabaseContextAsync(info, previousDatabase);
+                    }
+                    if (e is OperationCanceledException && cancellationToken.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    Logger.Error($"Failed to change database context to [{newDatabaseName}] for OwnerUri [{ownerUri}]: {e}");
                 }
                 finally
                 {
@@ -1911,7 +1907,18 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
             return false;
         }
 
-        private static void ReconcileDatabaseContext(ConnectionInfo info)
+        private Task NotifyDatabaseChangedAsync(ConnectionInfo info, ServerInfo serverInfo)
+        {
+            IConnectionSummary summary = info.ConnectionDetails;
+            return ServiceHost.SendEvent(ConnectionChangedNotification.Type, new ConnectionChangedParams
+            {
+                Connection = summary.Clone(),
+                OwnerUri = info.OwnerUri,
+                ServerInfo = serverInfo
+            });
+        }
+
+        private async Task ReconcileDatabaseContextAsync(ConnectionInfo info, string previousDatabase)
         {
             if (info.TryGetConnection(ConnectionType.Default, out DbConnection primary) && primary.State == ConnectionState.Open)
             {
@@ -1924,6 +1931,19 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
                     (pair.Value.State != ConnectionState.Open || pair.Value.Database != info.ConnectionDetails.DatabaseName))
                 {
                     RemoveCachedConnection(info, pair.Key, pair.Value);
+                }
+            }
+
+            if (info.ConnectionDetails.DatabaseName != previousDatabase)
+            {
+                // Do not start another metadata query while recovering a failed or cancelled switch.
+                try
+                {
+                    await NotifyDatabaseChangedAsync(info, null);
+                }
+                catch (Exception ex)
+                {
+                    Logger.Warning($"Failed to report reconciled database context for {info.OwnerUri}: {ex}");
                 }
             }
         }
