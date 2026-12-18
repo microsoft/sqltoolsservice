@@ -303,6 +303,34 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Connection
             host.Verify(h => h.SendRequest(SecurityTokenRequest.Type, It.IsAny<RequestSecurityTokenParams>(), true), Times.Never);
         }
 
+        [TestCase("database.windows.net", "LOGIN.MICROSOFTONLINE.COM")]
+        [TestCase("database.windows.net", "login.windows.net")]
+        [TestCase("database.usgovcloudapi.net", "login.microsoftonline.us")]
+        [TestCase("database.chinacloudapi.cn", "login.chinacloudapi.cn")]
+        [TestCase("database.chinacloudapi.cn", "login.partner.microsoftonline.cn")]
+        [TestCase("database.cloudapi.de", "login.microsoftonline.de")]
+        public void AuthorityMatchesOnlyTheConfiguredCloud(string resourceHost, string authorityHost)
+        {
+            var policy = new SqlTokenAudience($"https://{resourceHost}/", null, "login.internal.example");
+            Assert.That(policy.IsTrustedAuthority($"https://{authorityHost}:443/contoso.onmicrosoft.com/"), Is.True);
+            Assert.That(policy.IsTrustedAuthority("https://login.internal.example/common"), Is.False);
+            if (resourceHost != "database.windows.net")
+            {
+                Assert.That(policy.IsTrustedAuthority("https://login.microsoftonline.com/common"), Is.False);
+            }
+        }
+
+        [Test]
+        public void PrivateAuthorityRequiresExplicitConfiguration()
+        {
+            const string resource = "api://private-sql/SQL";
+            const string authority = "https://login.internal.example/tenant";
+            Assert.That(new SqlTokenAudience(resource, null).IsTrustedAuthority(authority), Is.False);
+            var policy = new SqlTokenAudience(resource, null, "login.internal.example");
+            Assert.That(policy.IsTrustedAuthority(authority), Is.True);
+            Assert.That(policy.IsTrustedAuthority("https://other.internal.example/tenant"), Is.False);
+        }
+
         [Test]
         public void PrivateCloudUsesConfiguredAudienceAndDataverseDomain()
         {

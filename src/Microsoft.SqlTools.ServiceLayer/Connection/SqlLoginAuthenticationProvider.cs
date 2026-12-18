@@ -10,7 +10,7 @@ using Microsoft.SqlTools.LanguageService.Connection;
 
 namespace Microsoft.SqlTools.ServiceLayer.Connection
 {
-    /// <summary>Validates the audience before an Entra provider acquires a SQL login token.</summary>
+    /// <summary>Validates the audience and authority before an Entra provider acquires a SQL login token.</summary>
     internal sealed class SqlLoginAuthenticationProvider(SqlAuthenticationProvider inner) : SqlAuthenticationProvider
     {
         internal static void Register(SqlAuthenticationProvider? interactiveProvider)
@@ -55,7 +55,12 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
             {
                 resource = resource[..^defaultScope.Length];
             }
-            SqlTokenAudience.FromEnvironment().Resolve(resource, parameters.ServerName, out _);
+            var policy = SqlTokenAudience.FromEnvironment();
+            policy.Resolve(resource, parameters.ServerName, out _);
+            if (!policy.IsTrustedAuthority(parameters.Authority))
+            {
+                throw new InvalidOperationException("The Entra authority does not match the configured SQL cloud.");
+            }
             return inner.AcquireTokenAsync(parameters);
         }
     }
