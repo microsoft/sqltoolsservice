@@ -271,6 +271,9 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.EditData
         [TestCase("ar-SA", true)]
         [TestCase("de-DE", false)]
         [TestCase("en-US", false)]
+        [TestCase("en-CA", false)]
+        [TestCase("fr-CA", false)]
+        [TestCase("sv-SE", false)]
         public void EditedDateReadsBackAsTheSameDate(string osCultureName, bool englishDisplayLanguage)
         {
             // An edited value becomes the cell's text, which is what the user starts from when they
@@ -297,6 +300,50 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.EditData
             {
                 CultureInfo.CurrentCulture = originalCulture;
                 CultureInfo.CurrentUICulture = originalUICulture;
+            }
+        }
+
+        [Test]
+        public void EditedDateReadsBackAsTheSameDateWithACustomYearDayMonthFormat()
+        {
+            // A Gregorian culture whose short date is year first but day before month, as a user can set
+            // in the OS regional settings. January 2 is shown as 2026-02-01.
+            CultureInfo original = CultureInfo.CurrentCulture;
+            try
+            {
+                var culture = (CultureInfo)CultureInfo.GetCultureInfo("en-US").Clone();
+                culture.DateTimeFormat.ShortDatePattern = "yyyy-dd-MM";
+                CultureInfo.CurrentCulture = culture;
+
+                CellUpdate first = new CellUpdate(GetWrapper<DateTime>("datetime2"), new DateTime(2026, 1, 2, 13, 5, 23).ToString(culture));
+                Assert.That(first.Value, Is.EqualTo(new DateTime(2026, 1, 2, 13, 5, 23)), "Typed in the culture's own format");
+                CellUpdate second = new CellUpdate(GetWrapper<DateTime>("datetime2"), first.ValueAsString);
+                Assert.That(second.Value, Is.EqualTo(new DateTime(2026, 1, 2, 13, 5, 23)), $"Edited again from '{first.ValueAsString}'");
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = original;
+            }
+        }
+
+        [TestCase("en-CA")]
+        [TestCase("fr-CA")]
+        public void DateInAYearFirstCultureFormatIsReadWithThatCulture(string cultureName)
+        {
+            // The culture's own format, as a user would type it, is read as before.
+            CultureInfo original = CultureInfo.CurrentCulture;
+            try
+            {
+                var culture = new CultureInfo(cultureName);
+                CultureInfo.CurrentCulture = culture;
+                var expected = new DateTime(2026, 12, 18, 13, 5, 23);
+
+                CellUpdate update = new CellUpdate(GetWrapper<DateTime>("datetime2"), expected.ToString(culture));
+                Assert.That(update.Value, Is.EqualTo(expected), $"Typed as '{expected.ToString(culture)}'");
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = original;
             }
         }
 

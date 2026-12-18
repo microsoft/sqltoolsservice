@@ -96,13 +96,21 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData.UpdateManagement
         }
 
         /// <summary>
-        /// The results grid shows dates as yyyy-MM-dd in the Gregorian calendar whatever the OS culture,
-        /// so a value in that form is read with the invariant culture. Otherwise the OS culture's
-        /// calendar (e.g. Thai Buddhist for th-TH) would read 2026 as a year in that calendar. Values
-        /// in any other form are read with the current culture, as before.
+        /// The results grid shows dates as yyyy-MM-dd in the Gregorian calendar whatever the OS culture.
+        /// When the current culture formats dates in another calendar (e.g. Thai Buddhist for th-TH), a
+        /// value in that form is read with the invariant culture; the current culture would read 2026 as
+        /// a year in its own calendar. Values in any other form, and every value when the current culture
+        /// formats dates in the Gregorian calendar, are read with the current culture, as before. That
+        /// culture reads the year the same way and also reads its own year-first format, such as en-CA's
+        /// "2026-12-18 1:05:23 p.m.", which the invariant culture rejects.
         /// </summary>
         private static IFormatProvider GetDateFormatProvider(string valueAsString)
         {
+            if (CultureInfo.CurrentCulture.DateTimeFormat.Calendar is GregorianCalendar)
+            {
+                return CultureInfo.CurrentCulture;
+            }
+
             ReadOnlySpan<char> value = valueAsString.AsSpan().TrimStart();
             bool startsWithYear = value.Length > 4 && char.IsAsciiDigit(value[0]) && char.IsAsciiDigit(value[1])
                 && char.IsAsciiDigit(value[2]) && char.IsAsciiDigit(value[3]) && value[4] == '-';
