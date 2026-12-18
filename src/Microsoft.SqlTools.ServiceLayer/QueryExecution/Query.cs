@@ -66,6 +66,7 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
         /// Cancellation token source, used for cancelling async db actions
         /// </summary>
         private readonly CancellationTokenSource cancellationSource;
+        private Task cancellationTask;
 
         /// <summary>
         /// For IDisposable implementation, whether or not this object has been disposed
@@ -314,6 +315,24 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
         /// </summary>
         internal Task ExecutionTask { get; private set; }
 
+        internal volatile bool IsBusy;
+
+        internal async Task FinishExecutionAsync()
+        {
+            Task pending;
+            lock (cancellationSource)
+            {
+                pending = cancellationTask;
+                if (pending == null)
+                {
+                    IsBusy = false;
+                    return;
+                }
+            }
+            await pending;
+            IsBusy = false;
+        }
+
         /// <summary>
         /// Whether or not the query has completed executed, regardless of success or failure
         /// </summary>
@@ -398,15 +417,17 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
         /// </summary>
         public void Cancel()
         {
-            // Make sure that the query hasn't completed execution
-            if (HasExecuted)
+            lock (cancellationSource)
             {
-                throw new InvalidOperationException(SR.QueryServiceCancelAlreadyCompleted);
+                if (!IsBusy && (HasExecuted || HasErrored))
+                {
+                    throw new InvalidOperationException(SR.QueryServiceCancelAlreadyCompleted);
+                }
+                HasCancelled = true;
+                // Mark the token immediately without running blocking provider callbacks on the RPC thread.
+                cancellationTask ??= cancellationSource.CancelAsync()
+                    .ContinueWithOnFaulted(t => Logger.Warning($"Error cancelling query: {t.Exception}"));
             }
-
-            // Issue the cancellation token for the query
-            this.HasCancelled = true;
-            cancellationSource.Cancel();
         }
 
         /// <summary>
@@ -414,14 +435,9 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
         /// </summary>
         public void Execute()
         {
+            IsBusy = true;
             ExecutionTask = Task.Run(ExecuteInternal)
-                .ContinueWithOnFaulted(async t =>
-                {
-                    if (QueryFailed != null)
-                    {
-                        await QueryFailed(this, t.Exception);
-                    }
-                });
+                .ContinueWithOnFaulted(t => Logger.Error($"Failed to report query completion: {t.Exception}"));
         }
 
         /// <summary>
@@ -527,6 +543,37 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
         /// </summary>
         private async Task ExecuteInternal()
         {
+            Exception failure = null;
+            try
+            {
+                await ExecuteBatchesAsync();
+            }
+            catch (Exception e)
+            {
+                HasErrored = true;
+                failure = e;
+            }
+            finally
+            {
+                // Clients can execute again as soon as they receive the terminal event.
+                await FinishExecutionAsync();
+            }
+
+            if (failure != null)
+            {
+                if (QueryFailed != null)
+                {
+                    await QueryFailed(this, failure);
+                }
+            }
+            else if (QueryCompleted != null)
+            {
+                await QueryCompleted(this);
+            }
+        }
+
+        private async Task ExecuteBatchesAsync()
+        {
             ReliableSqlConnection sqlConn = null;
             try
             {
@@ -543,15 +590,12 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
                     {
                         await BatchMessageSent(new ResultMessage(SR.QueryServiceCompletedSuccessfully, false, null));
                     }
-                    if (QueryCompleted != null)
-                    {
-                        await QueryCompleted(this);
-                    }
                     return;
                 }
 
                 // Locate and setup the connection
-                queryConnection = await ConnectionService.Instance.GetOrOpenConnection(editorConnection.OwnerUri, ConnectionType.Default);
+                queryConnection = await ConnectionService.Instance.GetOrOpenConnection(editorConnection.OwnerUri,
+                    ConnectionType.Default, alwaysPersistSecurity: false, cancellationToken: cancellationSource.Token);
                 onErrorAction = OnErrorAction.Ignore;
                 sqlConn = queryConnection as ReliableSqlConnection;
                 if (sqlConn != null)
@@ -591,19 +635,9 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
                     await b.Execute(queryConnection, cancellationSource.Token);
                 }
 
-                // Call the query execution callback
-                if (QueryCompleted != null)
-                {
-                    if (sqlConn != null)
-                    {
-                        UpdateServerConnectionId(sqlConn);
-                    }
-                    await QueryCompleted(this);
-                }
             }
             catch (Exception e)
             {
-                HasErrored = true;
                 if (e is SqlCmdException || CancelledBySqlCmd)
                 {
                     await BatchMessageSent(new ResultMessage(SR.SqlCmdExitOnError, false, null));
@@ -612,37 +646,40 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
                 {
                     await BatchMessageSent(new ResultMessage(SR.QueryServiceQueryCancelled, false, null));
                 }
-                // Call the query failure callback
-                if (QueryFailed != null)
-                {
-                    if (sqlConn != null)
-                    {
-                        UpdateServerConnectionId(sqlConn);
-                    }
-                    await QueryFailed(this, e);
-                }
+                throw;
             }
             finally
             {
                 // Remove the message handler from the connection
                 if (sqlConn != null)
                 {
-                    // Subscribe to database informational messages
                     sqlConn.GetUnderlyingConnection().InfoMessage -= OnInfoMessage;
+                    UpdateServerConnectionId(sqlConn);
                 }
 
                 // If any message notified us we had changed databases, then we must let the connection service know 
                 if (newDatabaseName != null)
                 {
-                    ConnectionService.Instance.ChangeConnectionDatabaseContext(editorConnection.OwnerUri, newDatabaseName);
+                    await ConnectionService.Instance.UpdateDatabaseContextAfterQueryAsync(
+                        editorConnection, newDatabaseName, cancellationSource.Token);
                 }
 
-                foreach (Batch b in Batches)
+                if (sqlConn != null && !HasCancelled)
                 {
-                    if (b.HasError)
+                    foreach (Batch b in Batches)
                     {
-                        ConnectionService.EnsureConnectionIsOpen(sqlConn);
-                        break;
+                        if (b.HasError)
+                        {
+                            try
+                            {
+                                await ConnectionService.EnsureConnectionIsOpenAsync(sqlConn, cancellationSource.Token);
+                            }
+                            catch (Exception ex)
+                            {
+                                Logger.Warning($"Unable to reopen query connection after batch error: {ex.Message}");
+                            }
+                            break;
+                        }
                     }
                 }
             }
@@ -831,7 +868,17 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
 
             if (disposing)
             {
-                cancellationSource.Dispose();
+                lock (cancellationSource)
+                {
+                    if (cancellationTask is { IsCompleted: false })
+                    {
+                        _ = cancellationTask.ContinueWith(_ => cancellationSource.Dispose(), TaskScheduler.Default);
+                    }
+                    else
+                    {
+                        cancellationSource.Dispose();
+                    }
+                }
                 foreach (Batch b in Batches)
                 {
                     b.Dispose();

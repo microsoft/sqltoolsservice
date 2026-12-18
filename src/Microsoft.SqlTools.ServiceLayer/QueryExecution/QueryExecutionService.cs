@@ -170,6 +170,7 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
         /// Cancellation token sources for ongoing operations
         /// </summary>
         private readonly ConcurrentDictionary<string, CancellationTokenSource> activeCopyOperations = new ConcurrentDictionary<string, CancellationTokenSource>();
+        private const int RequestCancelledErrorCode = -32800;
 
         /// <summary>
         /// Per-ownerUri async locks for subset requests. This preserves request ordering and prevents
@@ -240,10 +241,7 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
             serviceHost.SetRequestHandler(SimpleExecuteRequest.Type, HandleSimpleExecuteRequest, true);
             serviceHost.SetRequestHandler(QueryExecutionOptionsRequest.Type, HandleQueryExecutionOptionsRequest, true);
             serviceHost.SetRequestHandler(CopyResultsRequest.Type, HandleCopyResultsRequest, true);
-            serviceHost.SetRequestHandler(CopyResults2Request.Type, HandleCopyResults2Request, true);
-            serviceHost.SetEventHandler(Copy2CancelEvent.Type, HandleCopy2CancelEvent);
-            serviceHost.SetRequestHandler(GridSelectionSummaryRequest.Type, HandleGridSelectionSummaryRequest, true);
-            serviceHost.SetEventHandler(GridSelectionSummaryCancelEvent.Type, HandleGridSelectionSummaryCancelEvent);
+            RegisterGridHandlers(serviceHost);
 
             // Register the file open update handler
             WorkspaceService<SqlToolsSettings>.Instance.RegisterTextDocCloseCallback(HandleDidCloseTextDocumentNotification);
@@ -756,22 +754,23 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
             Validate.IsNotNull(nameof(executeParams), executeParams);
             Validate.IsNotNull(nameof(queryEventSender), queryEventSender);
 
-            Query newQuery;
+            Query newQuery = null;
             try
             {
                 // Get a new active query
                 newQuery = CreateQuery(executeParams, connInfo, applyExecutionSettings);
                 if (queryCreateSuccessFunc != null && !await queryCreateSuccessFunc(newQuery))
                 {
-                    // The callback doesn't want us to continue, for some reason
-                    // It's ok if we leave the query behind in the active query list, the next call
-                    // to execute will replace it.
-                    newQuery.Dispose();
+                    RemoveQuery(executeParams.OwnerUri, newQuery);
                     return;
                 }
             }
             catch (Exception e)
             {
+                if (newQuery != null)
+                {
+                    RemoveQuery(executeParams.OwnerUri, newQuery);
+                }
                 // Call the failure callback if it was provided
                 if (queryCreateFailFunc != null)
                 {
@@ -833,6 +832,7 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
             Exception error)
         {
             Logger.Information($"Query:'{ownerUri}' was cancelled before execution started: {error.Message}");
+            await query.FinishExecutionAsync();
 
             try
             {
@@ -868,6 +868,7 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
         {
             Logger.Error($"Query:'{ownerUri}' failed before execution could start: {error}");
             query.MarkErroredBeforeExecution();
+            await query.FinishExecutionAsync();
 
             try
             {
@@ -908,18 +909,19 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
 
             try
             {
-                // Attempt to remove the query for the owner uri
-                Query result;
-                if (!ActiveQueries.TryRemove(ownerUri, out result))
+                if (!ActiveQueries.TryGetValue(ownerUri, out var result))
                 {
                     ClearSubsetRequestState(ownerUri);
                     await failureAction(SR.QueryServiceRequestsNoQuery);
                     return;
                 }
 
-                // Cleanup the query
-                result.Dispose();
-                ClearSubsetRequestState(ownerUri);
+                if (result.IsBusy)
+                {
+                    await failureAction(SR.QueryServiceQueryInProgress);
+                    return;
+                }
+                RemoveQuery(ownerUri, result);
 
                 // Success
                 await successAction();
@@ -1097,14 +1099,21 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
             await requestContext.SendResult(new CopyResultsRequestResult());
         }
 
+        internal void RegisterGridHandlers(IProtocolEndpoint endpoint)
+        {
+            endpoint.SetRequestHandler(CopyResults2Request.Type, HandleCopyResults2Request, true);
+            endpoint.SetRequestHandler(GridSelectionSummaryRequest.Type, HandleGridSelectionSummaryRequest, true);
+
+            // Cancellation must not wait for a parallel slot held by the operation being cancelled.
+            endpoint.SetEventHandler(Copy2CancelEvent.Type, HandleCopy2CancelEvent);
+            endpoint.SetEventHandler(GridSelectionSummaryCancelEvent.Type, HandleGridSelectionSummaryCancelEvent);
+        }
+
         internal async Task HandleCopyResults2Request(CopyResults2RequestParams requestParams, RequestContext<CopyResults2RequestResult> requestContext)
         {
             // At a given time only one copy operation can be active so we use a constant key
             var operationKey = "copy_results2";
-            CancelOngoingOperation(operationKey);
-
-            var cts = new CancellationTokenSource();
-            activeCopyOperations[operationKey] = cts;
+            using var cts = StartOperation(operationKey);
 
             try
             {
@@ -1150,9 +1159,9 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
                     Content = content
                 });
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException ex)
             {
-                // Operation was cancelled, do not send an error back to the client.
+                await requestContext.SendError(ex.Message, RequestCancelledErrorCode);
             }
             catch (Exception ex)
             {
@@ -1160,8 +1169,7 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
             }
             finally
             {
-                activeCopyOperations.TryRemove(operationKey, out _);
-                cts.Dispose();
+                activeCopyOperations.TryRemove(new KeyValuePair<string, CancellationTokenSource>(operationKey, cts));
             }
         }
 
@@ -1179,11 +1187,7 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
         {
             // Cancel any ongoing summary operation for this owner URI
             var operationKey = $"summary_{requestParams.OwnerUri}";
-            CancelOngoingOperation(operationKey);
-
-            // Create new cancellation token for this operation
-            var cts = new CancellationTokenSource();
-            activeCopyOperations[operationKey] = cts;
+            using var cts = StartOperation(operationKey);
 
             try
             {
@@ -1339,15 +1343,13 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
 
                 await requestContext.SendResult(response);
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException ex)
             {
-                // Operation was cancelled, don't send error
+                await requestContext.SendError(ex.Message, RequestCancelledErrorCode);
             }
             finally
             {
-                // Clean up the cancellation token
-                activeCopyOperations.TryRemove(operationKey, out _);
-                cts.Dispose();
+                activeCopyOperations.TryRemove(new KeyValuePair<string, CancellationTokenSource>(operationKey, cts));
             }
         }
 
@@ -1397,8 +1399,18 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
         }
 
         /// <summary>
-        /// Cancels an ongoing copy or summary operation if one exists.
+        /// Replaces any ongoing copy or summary operation without letting its cleanup remove the new one.
         /// </summary>
+        private CancellationTokenSource StartOperation(string operationKey)
+        {
+            var cts = new CancellationTokenSource();
+            while (!activeCopyOperations.TryAdd(operationKey, cts))
+            {
+                CancelOngoingOperation(operationKey);
+            }
+            return cts;
+        }
+
         private void CancelOngoingOperation(string operationKey)
         {
             if (activeCopyOperations.TryRemove(operationKey, out var existingCts))
@@ -1407,9 +1419,9 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
                 {
                     existingCts.Cancel();
                 }
-                catch
+                catch (ObjectDisposedException)
                 {
-                    // Ignore any exceptions during cancellation
+                    // The previous request finished between removal and cancellation.
                 }
             }
         }
@@ -1473,8 +1485,6 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
             ConnectionInfo connInfo,
             bool applyExecutionSettings)
         {
-            ClearSubsetRequestState(executeParams.OwnerUri);
-
             // Attempt to get the connection for the editor
             ConnectionInfo connectionInfo;
             if (connInfo != null)
@@ -1486,16 +1496,14 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
                 throw new ArgumentOutOfRangeException(nameof(executeParams.OwnerUri), SR.QueryServiceQueryInvalidOwnerUri);
             }
 
-            // Attempt to clean out any old query on the owner URI
-            Query oldQuery;
-            // DevNote:
-            //    if any oldQuery exists on the executeParams.OwnerUri but it has not yet executed,
-            //    then shouldn't we cancel and clean out that query since we are about to create a new query object on the current OwnerUri.
-            //
-            if (ActiveQueries.TryGetValue(executeParams.OwnerUri, out oldQuery) && (oldQuery.HasExecuted || oldQuery.HasCancelled || oldQuery.HasErrored))
+            if (ActiveQueries.TryGetValue(executeParams.OwnerUri, out var oldQuery))
             {
-                oldQuery.Dispose();
-                ActiveQueries.TryRemove(executeParams.OwnerUri, out oldQuery);
+                // Cancellation is a request, not proof that the provider has released the connection.
+                if (oldQuery.IsBusy || !(oldQuery.HasExecuted || oldQuery.HasCancelled || oldQuery.HasErrored))
+                {
+                    throw new InvalidOperationException(SR.QueryServiceQueryInProgress);
+                }
+                RemoveQuery(executeParams.OwnerUri, oldQuery);
             }
 
             // check if there are active query execution settings for the editor, otherwise, use the global settings
@@ -1533,7 +1541,7 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
                 executeParams.GetFullColumnSchema,
                 applyExecutionSettings,
                 queryExecutionInfo.ExecutionSelection,
-                executeParams.SqlCmdMode);
+                executeParams.SqlCmdMode) { IsBusy = true };
 
             if (!ActiveQueries.TryAdd(executeParams.OwnerUri, newQuery))
             {
@@ -1543,6 +1551,15 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
 
             Logger.Information($"Query object for URI:'{executeParams.OwnerUri}' created");
             return newQuery;
+        }
+
+        private void RemoveQuery(string ownerUri, Query query)
+        {
+            if (ActiveQueries.TryRemove(new KeyValuePair<string, Query>(ownerUri, query)))
+            {
+                query.Dispose();
+                ClearSubsetRequestState(ownerUri);
+            }
         }
 
         private void ClearSubsetRequestState(string ownerUri)
@@ -1932,9 +1949,8 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
                                         helper.SetImplicitTransactionString, helper.SetQuotedIdentifierString);
             }
 
-            DbConnection dbConnection = await ConnectionService
-                .GetOrOpenConnection(connection.OwnerUri, ConnectionType.Default)
-                .WaitAsync(cancellationToken);
+            DbConnection dbConnection = await ConnectionService.GetOrOpenConnection(connection.OwnerUri,
+                ConnectionType.Default, alwaysPersistSecurity: false, cancellationToken: cancellationToken);
             ReliableSqlConnection reliableSqlConnection = dbConnection as ReliableSqlConnection;
             if (reliableSqlConnection != null)
             {

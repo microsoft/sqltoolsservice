@@ -47,6 +47,14 @@ namespace Microsoft.SqlTools.ServiceLayer
             }
         }
 
+        public static string ConnectionServiceDatabaseChangedDuringOpen
+        {
+            get
+            {
+                return Keys.GetString(Keys.ConnectionServiceDatabaseChangedDuringOpen);
+            }
+        }
+
         public static string ConnectionServiceConnectionCanceled
         {
             get
@@ -644,6 +652,14 @@ namespace Microsoft.SqlTools.ServiceLayer
             get
             {
                 return Keys.GetString(Keys.EditDataCommitInProgress);
+            }
+        }
+
+        public static string EditDataCommitOutcomeUnknown
+        {
+            get
+            {
+                return Keys.GetString(Keys.EditDataCommitOutcomeUnknown);
             }
         }
 
@@ -11067,6 +11083,9 @@ namespace Microsoft.SqlTools.ServiceLayer
             public const string ConnectionServiceDbErrorDefaultNotConnected = "ConnectionServiceDbErrorDefaultNotConnected";
 
 
+            public const string ConnectionServiceDatabaseChangedDuringOpen = "ConnectionServiceDatabaseChangedDuringOpen";
+
+
             public const string ConnectionServiceConnectionCanceled = "ConnectionServiceConnectionCanceled";
 
 
@@ -11329,6 +11348,9 @@ namespace Microsoft.SqlTools.ServiceLayer
 
 
             public const string EditDataCommitInProgress = "EditDataCommitInProgress";
+
+
+            public const string EditDataCommitOutcomeUnknown = "EditDataCommitOutcomeUnknown";
 
 
             public const string EditDataComputedColumnPlaceholder = "EditDataComputedColumnPlaceholder";

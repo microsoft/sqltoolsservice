@@ -9,12 +9,15 @@ using System;
 using System.Data.Common;
 using System.Linq;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.SqlTools.ServiceLayer.EditData.Contracts;
 using Microsoft.SqlTools.ServiceLayer.EditData.UpdateManagement;
 using Microsoft.SqlTools.ServiceLayer.QueryExecution;
 using Microsoft.SqlTools.ServiceLayer.QueryExecution.Contracts;
 using Microsoft.SqlTools.ServiceLayer.UnitTests.Utility;
+using Moq;
+using Moq.Protected;
 using NUnit.Framework;
 
 namespace Microsoft.SqlTools.ServiceLayer.UnitTests.EditData
@@ -73,6 +76,29 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.EditData
 
             // Then : The result set should have one less row in it
             Assert.AreEqual(0, rs.RowCount);
+        }
+
+        [Test]
+        public async Task CancellingVerificationDoesNotCreateDeleteCommand()
+        {
+            var delete = await GetStandardRowDelete();
+            using var cts = new CancellationTokenSource();
+            var connection = new Mock<DbConnection>();
+            var command = new Mock<DbCommand>();
+            command.Protected().SetupGet<DbParameterCollection>("DbParameterCollection")
+                .Returns(Mock.Of<DbParameterCollection>());
+            command.Setup(c => c.ExecuteScalarAsync(cts.Token)).Returns(async () =>
+            {
+                await Task.Delay(Timeout.Infinite, cts.Token);
+                return 1;
+            });
+            connection.Protected().Setup<DbCommand>("CreateDbCommand").Returns(command.Object);
+
+            Task<DbCommand> preparation = delete.GetCommandAsync(connection.Object, cts.Token);
+            command.Verify(c => c.ExecuteScalarAsync(cts.Token), Times.Once);
+            cts.Cancel();
+            Assert.CatchAsync<OperationCanceledException>(() => preparation.WaitAsync(TimeSpan.FromSeconds(5)));
+            connection.Protected().Verify<DbCommand>("CreateDbCommand", Times.Once());
         }
 
         [Test]

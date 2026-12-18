@@ -16,6 +16,8 @@ using Microsoft.SqlTools.BatchParser.Utility;
 using Microsoft.SqlServer.Management.Common;
 using Microsoft.SqlServer.Management.Smo;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Microsoft.SqlTools.ServiceLayer.Connection.ReliableConnection
 {
@@ -829,6 +831,35 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection.ReliableConnection
         internal static ServerInfo ReadServerInfo(IDataReader reader)
         {
             reader.Read();
+            return ReadServerInfoRow(reader);
+        }
+
+        internal static async Task<ServerInfo> ReadDatabaseContextAsync(DbConnection connection, CancellationToken token)
+        {
+            using var command = connection.CreateCommand();
+            SetCommandTimeout(command);
+            command.CommandText = SqlConnectionHelperScripts.EngineEdition;
+            DbDataReader reader;
+            try
+            {
+                reader = await command.ExecuteReaderAsync(token).ConfigureAwait(false);
+            }
+            catch (SqlException) when (!token.IsCancellationRequested)
+            {
+                // Azure DW does not support the NOLOCK hint.
+                command.CommandText = SqlConnectionHelperScripts.EngineEditionWithLock;
+                reader = await command.ExecuteReaderAsync(token).ConfigureAwait(false);
+            }
+
+            using (reader)
+            {
+                await reader.ReadAsync(token).ConfigureAwait(false);
+                return ReadServerInfoRow(reader);
+            }
+        }
+
+        private static ServerInfo ReadServerInfoRow(IDataReader reader)
+        {
             int engineEditionId = Int32.Parse(reader[0].ToString(), CultureInfo.InvariantCulture);
             var serverInfo = new ServerInfo
             {

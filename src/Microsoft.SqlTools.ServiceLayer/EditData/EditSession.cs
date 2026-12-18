@@ -12,6 +12,7 @@ using System.Data.Common;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.SqlTools.ServiceLayer.EditData.Contracts;
 using Microsoft.SqlTools.ServiceLayer.EditData.UpdateManagement;
@@ -33,6 +34,10 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData
 
         private readonly IEditMetadataFactory metadataFactory;
         private EditTableMetadata objectMetadata;
+        private readonly Lock sessionLock = new Lock();
+        private CancellationTokenSource commitCancellationSource;
+        private bool closed;
+        private volatile bool requiresReload;
 
         /// <summary>
         /// Constructs a new edit session bound to the result set and metadat object provided
@@ -49,6 +54,8 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData
         #region Properties
 
         public delegate Task<DbConnection> Connector();
+
+        internal delegate Task CommitConnector(CancellationToken token, Func<DbConnection, Task> commit);
 
         public delegate Task<EditSessionQueryExecutionState> QueryRunner(string query);
 
@@ -212,9 +219,9 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData
         /// <returns>The internal ID of the newly created row</returns>
         public EditCreateRowResult CreateRow()
         {
-            ThrowIfNotInitialized();
+            using var scope = sessionLock.EnterScope();
+            ThrowIfNotEditable();
 
-            // Create a new row ID (atomically, since this could be accesses concurrently)
             long newRowId = NextRowId++;
 
             // Create a new row create update and add to the update cache
@@ -246,17 +253,58 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData
             ThrowIfNotInitialized();
 
             Validate.IsNotNull(nameof(connection), connection);
+            StartCommit((_, commit) => commit(connection), successHandler, errorHandler);
+        }
+
+        internal void StartCommit(CommitConnector connector,
+            Func<Task> successHandler, Func<Exception, Task> errorHandler)
+        {
+            Validate.IsNotNull(nameof(connector), connector);
             Validate.IsNotNull(nameof(successHandler), successHandler);
             Validate.IsNotNull(nameof(errorHandler), errorHandler);
 
-            // Make sure that there isn't a commit task in progress
-            if (CommitTask != null && !CommitTask.IsCompleted)
+            lock (sessionLock)
             {
-                throw new InvalidOperationException(SR.EditDataCommitInProgress);
+                ThrowIfNotEditable();
+                commitCancellationSource = new CancellationTokenSource();
+                CommitTask = CommitEditsInternal(connector, successHandler, errorHandler, commitCancellationSource);
             }
+        }
 
-            // Start up the commit process
-            CommitTask = CommitEditsInternal(connection, successHandler, errorHandler);
+        internal void Close()
+        {
+            lock (sessionLock)
+            {
+                closed = true;
+            }
+            CancelCommit();
+        }
+
+        /// <summary>
+        /// Cancels any in-progress commit operation for this edit session.
+        /// </summary>
+        public void CancelCommit()
+        {
+            lock (sessionLock)
+            {
+                if (commitCancellationSource != null)
+                {
+                    _ = CancelCommitAsync(commitCancellationSource);
+                }
+            }
+        }
+
+        private static async Task CancelCommitAsync(CancellationTokenSource cts)
+        {
+            try
+            {
+                // Mark cancellation immediately, but run blocking SqlClient callbacks off the RPC thread.
+                await cts.CancelAsync();
+            }
+            catch (AggregateException ex)
+            {
+                Logger.Warning($"Error cancelling edit commit: {ex}");
+            }
         }
 
         /// <summary>
@@ -268,7 +316,8 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData
         /// <param name="rowId">The internal ID of the row to delete</param>
         public void DeleteRow(long rowId)
         {
-            ThrowIfNotInitialized();
+            using var scope = sessionLock.EnterScope();
+            ThrowIfNotEditable();
             ValidateRowId(rowId);
 
             // Check if there's already a pending edit for this row
@@ -359,7 +408,8 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData
         /// <returns>String version of the old value for the cell</returns>
         public EditRevertCellResult RevertCell(long rowId, int columnId)
         {
-            ThrowIfNotInitialized();
+            using var scope = sessionLock.EnterScope();
+            ThrowIfNotEditable();
             ValidateRowId(rowId);
 
             // Attempt to get the row edit with the given ID
@@ -387,22 +437,21 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData
         /// <returns>The row after the revert was applied, or null if the row was a new row that was removed</returns>
         public async Task<EditRow> RevertRow(long rowId)
         {
-            ThrowIfNotInitialized();
-            ValidateRowId(rowId);
-
-            // Attempt to remove the row with the given ID
-            RowEditBase removedEdit;
-            if (!EditCache.TryRemove(rowId, out removedEdit))
+            lock (sessionLock)
             {
-                // For row IDs that are beyond the original result set (newly created rows),
-                // if they're not in the cache, they may have already been reverted/removed.
-                // In this case, we can safely return null since the end result is the same.
-                if (rowId >= associatedResultSet.RowCount)
+                ThrowIfNotEditable();
+                ValidateRowId(rowId);
+
+                if (!EditCache.TryRemove(rowId, out _))
                 {
-                    Logger.Warning($"RevertRow: Row ID {rowId} not found in EditCache but is beyond original row count ({associatedResultSet.RowCount}). Treating as already reverted.");
-                    return null;
+                    // Newly created rows outside the original result set may already have been reverted.
+                    if (rowId >= associatedResultSet.RowCount)
+                    {
+                        Logger.Warning($"RevertRow: Row ID {rowId} not found in EditCache but is beyond original row count ({associatedResultSet.RowCount}). Treating as already reverted.");
+                        return null;
+                    }
+                    throw new ArgumentOutOfRangeException(nameof(rowId), SR.EditDataUpdateNotPending);
                 }
-                throw new ArgumentOutOfRangeException(nameof(rowId), SR.EditDataUpdateNotPending);
             }
 
             // Note: We intentionally do NOT decrement NextRowId when reverting a RowCreate.
@@ -488,7 +537,8 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData
         /// <param name="newValue">The new string value of the cell to update</param>
         public EditUpdateCellResult UpdateCell(long rowId, int columnId, string newValue)
         {
-            ThrowIfNotInitialized();
+            using var scope = sessionLock.EnterScope();
+            ThrowIfNotEditable();
             ValidateRowId(rowId);
 
             // Attempt to get the row that is being edited, create a new update object if one
@@ -585,10 +635,41 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData
                 : FromSqlScript.DecodeMultipartIdentifier(initParams.ObjectName);
         }
 
-        private async Task CommitEditsInternal(DbConnection connection, Func<Task> successHandler, Func<Exception, Task> errorHandler)
+        private async Task CommitEditsInternal(
+            CommitConnector connector,
+            Func<Task> successHandler,
+            Func<Exception, Task> errorHandler,
+            CancellationTokenSource cts)
         {
+            CancellationToken cancellationToken = cts.Token;
             try
             {
+                // Publish the commit task and release the session lock before invoking the connector.
+                await Task.Yield();
+                cancellationToken.ThrowIfCancellationRequested();
+                await connector(cancellationToken, ApplyEditsAsync);
+                await successHandler();
+            }
+            catch (Exception e)
+            {
+                await errorHandler(e);
+            }
+            finally
+            {
+                lock (sessionLock)
+                {
+                    if (ReferenceEquals(commitCancellationSource, cts))
+                    {
+                        commitCancellationSource = null;
+                    }
+                }
+                cts.Dispose();
+            }
+
+            async Task ApplyEditsAsync(DbConnection connection)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
                 // @TODO: Add support for transactional commits
 
                 // Trust the RowEdit to sort itself appropriately
@@ -596,15 +677,24 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData
                 editOperations.Sort();
                 foreach (RowEditBase editOperation in editOperations)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    bool commandStarted = false;
                     try
                     {
-                        // Get the command from the edit operation and execute it
-                        using (DbCommand editCommand = editOperation.GetCommand(connection))
-                        using (DbDataReader reader = editCommand.ExecuteReader())
-                        {
-                            // Apply the changes of the command to the result set
-                            editOperation.ApplyChanges(reader);
-                        }
+                        // Get the command from the edit operation and execute it asynchronously
+                        using DbCommand editCommand = await editOperation.GetCommandAsync(connection, cancellationToken);
+                        cancellationToken.ThrowIfCancellationRequested();
+                        using var registration = cancellationToken.Register(editCommand.Cancel);
+                        cancellationToken.ThrowIfCancellationRequested();
+                        commandStarted = true;
+                        using DbDataReader reader = await editCommand.ExecuteReaderAsync(cancellationToken);
+                        editOperation.ApplyChanges(reader);
+                    }
+                    catch (Exception ex) when (commandStarted && (cancellationToken.IsCancellationRequested || ex is OperationCanceledException))
+                    {
+                        // The write may have committed before its output was read. Never replay it.
+                        requiresReload = true;
+                        throw new OperationCanceledException(SR.EditDataCommitOutcomeUnknown, ex, cancellationToken);
                     }
                     catch (EditDataDeleteException)
                     {
@@ -614,15 +704,8 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData
                     }
 
                     // If we succeeded in applying the changes, then remove this from the cache
-                    // @TODO: Prevent edit sessions from being modified while a commit is in progress
-                    RowEditBase re;
-                    EditCache.TryRemove(editOperation.RowId, out re);
+                    EditCache.TryRemove(editOperation.RowId, out _);
                 }
-                await successHandler();
-            }
-            catch (Exception e)
-            {
-                await errorHandler(e);
             }
         }
 
@@ -655,8 +738,26 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData
             return queryBuilder.ToString();
         }
 
+        // Hold sessionLock from this check through the mutation so a commit cannot start in between.
+        private void ThrowIfNotEditable()
+        {
+            ThrowIfNotInitialized();
+            if (closed)
+            {
+                throw new InvalidOperationException(SR.EditDataSessionNotFound);
+            }
+            if (CommitTask is { IsCompleted: false })
+            {
+                throw new InvalidOperationException(SR.EditDataCommitInProgress);
+            }
+        }
+
         private void ThrowIfNotInitialized()
         {
+            if (requiresReload)
+            {
+                throw new InvalidOperationException(SR.EditDataCommitOutcomeUnknown);
+            }
             if (!IsInitialized)
             {
                 throw new InvalidOperationException(SR.EditDataSessionNotInitialized);

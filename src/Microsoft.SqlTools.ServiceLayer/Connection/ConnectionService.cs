@@ -15,6 +15,7 @@ using System.Diagnostics.CodeAnalysis;
 using Microsoft.Data.SqlClient;
 using Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider;
 using System.Globalization;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.SqlTools.Hosting.Protocol;
@@ -436,8 +437,12 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
         /// <summary>
         /// Open a connection with the specified ConnectParams
         /// </summary>
-        public virtual async Task<ConnectionCompleteParams> Connect(ConnectParams connectionParams)
+        public virtual Task<ConnectionCompleteParams> Connect(ConnectParams connectionParams)
+            => Connect(connectionParams, CancellationToken.None);
+
+        private async Task<ConnectionCompleteParams> Connect(ConnectParams connectionParams, CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             // Validate parameters
             ConnectionCompleteParams validationResults = ValidateConnectParams(connectionParams);
             if (validationResults != null)
@@ -473,7 +478,8 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
             }
 
             // Try to open a connection with the given ConnectParams
-            ConnectionCompleteParams? response = await this.TryOpenConnection(connectionInfo, connectionParams);
+            ConnectionCompleteParams? response = await this.TryOpenConnection(connectionInfo, connectionParams, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             if (response != null)
             {
                 return response;
@@ -615,7 +621,8 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
                 // Update with the actual database name in connectionInfo and result
                 // Doing this here as we know the connection is open - expect to do this only on connecting
                 // Do not update the DB name if it is a DB Pool database name (e.g. "db@pool")
-                if (!ConnectionService.IsDbPool(connectionInfo.ConnectionDetails.DatabaseName))
+                if ((IsDefaultConnectionType(connectionType) || !connectionInfo.HasConnectionType(ConnectionType.Default))
+                    && !IsDbPool(connectionInfo.ConnectionDetails.DatabaseName))
                 {
                     connectionInfo.ConnectionDetails.DatabaseName = connection.Database;
                 }
@@ -658,6 +665,7 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
 
                 ServerInfo serverInfo = ReadServerInfo(underlyingConnection);
                 response.ServerInfo = serverInfo;
+                connectionInfo.InitialServerInfo ??= serverInfo;
                 connectionInfo.IsCloud = serverInfo.IsCloud;
                 connectionInfo.MajorVersion = serverInfo.ServerMajorVersion;
                 connectionInfo.IsSqlDb = serverInfo.EngineEditionId == (int)DatabaseEngineEdition.SqlDatabase;
@@ -682,7 +690,11 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
         /// </summary>
         internal virtual ServerInfo ReadServerInfo(DbConnection connection)
         {
-            ReliableConnectionHelper.ServerInfo serverInfo = ReliableConnectionHelper.GetServerVersion(connection);
+            return MapServerInfo(ReliableConnectionHelper.GetServerVersion(connection));
+        }
+
+        private ServerInfo MapServerInfo(ReliableConnectionHelper.ServerInfo serverInfo)
+        {
             return new ServerInfo
             {
                 ServerMajorVersion = serverInfo.ServerMajorVersion,
@@ -834,7 +846,7 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
         {
             return async (parameters, cancellationToken) =>
             {
-                var (token, expiresOn) = await tokenFetcher(parameters.Resource).ConfigureAwait(continueOnCapturedContext: false);
+                var (token, expiresOn) = await tokenFetcher(parameters.Resource).WaitAsync(cancellationToken).ConfigureAwait(false);
                 if (connInfo != null)
                 {
                     // Capture resource URI because SMO doesn't provide that info with its callback
@@ -849,7 +861,8 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
         /// Tries to create and open a connection with the given ConnectParams.
         /// </summary>
         /// <returns>null upon success, a ConnectionCompleteParams detailing the error upon failure</returns>
-        private async Task<ConnectionCompleteParams> TryOpenConnection(ConnectionInfo connectionInfo, ConnectParams connectionParams)
+        private async Task<ConnectionCompleteParams> TryOpenConnection(ConnectionInfo connectionInfo, ConnectParams connectionParams,
+            CancellationToken cancellationToken)
         {
             CancellationTokenSource source = null;
             DbConnection connection = null;
@@ -889,7 +902,9 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
                 connectionInfo.AddConnection(connectionParams.Type, connection);
 
                 // Add a cancellation token source so that the connection OpenAsync() can be cancelled
-                source = new CancellationTokenSource();
+                source = cancellationToken.CanBeCanceled
+                    ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)
+                    : new CancellationTokenSource();
                 // Locking here to perform two operations as one atomic operation
                 lock (cancellationTokenSourceLock)
                 {
@@ -964,8 +979,20 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
         /// This should be removed once the core issue is resolved and clone works as expected
         /// </param>
         /// <returns>A DB connection for the connection type requested</returns>
-        public virtual async Task<DbConnection> GetOrOpenConnection(string ownerUri, string connectionType, bool alwaysPersistSecurity = false)
+        public virtual Task<DbConnection> GetOrOpenConnection(string ownerUri, string connectionType, bool alwaysPersistSecurity = false)
+            => GetOrOpenConnection(ownerUri, connectionType, alwaysPersistSecurity, CancellationToken.None);
+
+        internal virtual Task<DbConnection> GetOrOpenConnection(string ownerUri, string connectionType,
+            bool alwaysPersistSecurity, CancellationToken cancellationToken)
+            => GetOrOpenConnection(ownerUri, connectionType, alwaysPersistSecurity, cancellationToken, null);
+
+        internal Task WithEditConnectionAsync(string ownerUri, CancellationToken cancellationToken, Func<DbConnection, Task> commit)
+            => GetOrOpenConnection(ownerUri, ConnectionType.Edit, false, cancellationToken, commit);
+
+        private async Task<DbConnection> GetOrOpenConnection(string ownerUri, string connectionType,
+            bool alwaysPersistSecurity, CancellationToken cancellationToken, Func<DbConnection, Task> useConnection)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             Validate.IsNotNullOrEmptyString(nameof(ownerUri), ownerUri);
             Validate.IsNotNullOrEmptyString(nameof(connectionType), connectionType);
 
@@ -976,35 +1003,72 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
                 throw new ArgumentOutOfRangeException(SR.ConnectionServiceListDbErrorNotConnected(ownerUri));
             }
 
-            // Make sure a default connection exists
             DbConnection connection;
-            DbConnection defaultConnection;
-            if (!connectionInfo.TryGetConnection(ConnectionType.Default, out defaultConnection))
+            bool useDefault = connectionType == ConnectionType.Default
+                || (connectionInfo.ConnectionDetails != null && IsDedicatedAdminConnection(connectionInfo.ConnectionDetails));
+            var gate = useDefault ? connectionInfo.DefaultConnectionGate : connectionInfo.SecondaryConnectionGate;
+            await gate.WaitAsync(cancellationToken);
+            try
             {
-                throw new InvalidOperationException(SR.ConnectionServiceDbErrorDefaultNotConnected(ownerUri));
-            }
-
-            if (IsDedicatedAdminConnection(connectionInfo.ConnectionDetails))
-            {
-                // Since this is a dedicated connection only 1 is allowed at any time. Return the default connection for use in the requested action
-                connection = defaultConnection;
-            }
-            else
-            {
-                // Try to get the DbConnection and create if it doesn't already exist
-                if (!connectionInfo.TryGetConnection(connectionType, out connection) && ConnectionType.Default != connectionType)
+                if (!OwnerToConnectionMap.TryGetValue(ownerUri, out var current) || current != connectionInfo)
                 {
-                    connection = await TryOpenConnectionForConnectionType(ownerUri, connectionType, alwaysPersistSecurity, connectionInfo);
+                    throw new ArgumentOutOfRangeException(SR.ConnectionServiceListDbErrorNotConnected(ownerUri));
                 }
+
+                if (!connectionInfo.TryGetConnection(ConnectionType.Default, out DbConnection primary))
+                {
+                    throw new InvalidOperationException(SR.ConnectionServiceDbErrorDefaultNotConnected(ownerUri));
+                }
+
+                // Dedicated administrator connections can only use the default session.
+                connection = primary;
+                if (!useDefault && !connectionInfo.TryGetConnection(connectionType, out connection))
+                {
+                    connection = await TryOpenConnectionForConnectionType(ownerUri, connectionType, alwaysPersistSecurity, connectionInfo, cancellationToken);
+                }
+
+                if (connectionInfo.IsEditConnectionLeased(connection))
+                {
+                    throw new InvalidOperationException(SR.EditDataCommitInProgress);
+                }
+                await VerifyConnectionOpenAsync(connection, cancellationToken);
+                if (!useDefault && connectionInfo.PendingSecondaryDatabase is string database && connection != null
+                    && connection.Database != database)
+                {
+                    RemoveCachedConnection(connectionInfo, connectionType, connection);
+                    throw new InvalidOperationException(SR.ConnectionServiceDatabaseChangedDuringOpen);
+                }
+                if (useConnection == null)
+                {
+                    return connection;
+                }
+                if (connection == primary)
+                {
+                    // A dedicated administrator connection has no independent session to lease.
+                    await useConnection(connection);
+                    return connection;
+                }
+                connectionInfo.LeaseEditConnection(connection);
+            }
+            finally
+            {
+                gate.Release();
             }
 
-            VerifyConnectionOpen(connection);
-
-            return connection;
+            // The primary session may need to COMMIT or ROLLBACK to unblock this write.
+            try
+            {
+                await useConnection(connection);
+                return connection;
+            }
+            finally
+            {
+                connectionInfo.ReleaseEditConnection(connection);
+            }
         }
 
         private async Task<DbConnection> TryOpenConnectionForConnectionType(string ownerUri, string connectionType,
-            bool alwaysPersistSecurity, ConnectionInfo connectionInfo)
+            bool alwaysPersistSecurity, ConnectionInfo connectionInfo, CancellationToken cancellationToken)
         {
             // If the DbConnection does not exist and is not the default connection, create one.
             // We can't create the default (initial) connection here because we won't have a ConnectionDetails
@@ -1022,7 +1086,14 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
             };
             try
             {
-                await Connect(connectParams);
+                if (cancellationToken.CanBeCanceled)
+                {
+                    await Connect(connectParams, cancellationToken);
+                }
+                else
+                {
+                    await Connect(connectParams);
+                }
             }
             finally
             {
@@ -1034,7 +1105,7 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
             return connection;
         }
 
-        private void VerifyConnectionOpen(DbConnection connection)
+        private async Task VerifyConnectionOpenAsync(DbConnection connection, CancellationToken cancellationToken = default)
         {
             if (connection == null)
             {
@@ -1044,12 +1115,8 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
 
             if (connection.State != ConnectionState.Open)
             {
-                // Note: this will fail and throw to the caller if something goes wrong.
-                // This seems the right thing to do but if this causes serviceability issues where stack trace
-                // is unexpected, might consider catching and allowing later code to fail. But given we want to get
-                // an opened connection for any action using this, it seems OK to handle in this manner
                 ClearPool(connection);
-                connection.Open();
+                await OpenConnectionAsync(connection, cancellationToken);
             }
         }
 
@@ -1287,6 +1354,25 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
             }
             var handler = ListDatabaseRequestHandlerFactory.getHandler(listDatabasesParams.IncludeDetails.HasTrue(), info.IsSqlDb);
             return handler.HandleRequest(this.connectionFactory, info);
+        }
+
+        /// <summary>
+        /// Asynchronously lists all databases on the server specified.
+        /// </summary>
+        public Task<ListDatabasesResponse> ListDatabasesAsync(ListDatabasesParams listDatabasesParams, CancellationToken cancellationToken = default)
+        {
+            var owner = listDatabasesParams.OwnerUri;
+            if (string.IsNullOrEmpty(owner))
+            {
+                throw new ArgumentException(SR.ConnectionServiceListDbErrorNullOwnerUri);
+            }
+
+            if (!TryFindConnection(owner, out ConnectionInfo info))
+            {
+                throw new Exception(SR.ConnectionServiceListDbErrorNotConnected(owner));
+            }
+            var handler = ListDatabaseRequestHandlerFactory.getHandler(listDatabasesParams.IncludeDetails.HasTrue(), info.IsSqlDb);
+            return handler.HandleRequestAsync(this.connectionFactory, info, cancellationToken);
         }
 
         public void InitializeService(IProtocolEndpoint serviceHost, ServiceLayerCommandOptions commandOptions)
@@ -1546,12 +1632,12 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
             ListDatabasesParams listDatabasesParams,
             RequestContext<ListDatabasesResponse> requestContext)
         {
-            Task.Run(async () =>
+            _ = Task.Run(async () =>
             {
                 Logger.Verbose("ListDatabasesRequest");
                 try
                 {
-                    ListDatabasesResponse result = ListDatabases(listDatabasesParams);
+                    ListDatabasesResponse result = await ListDatabasesAsync(listDatabasesParams);
                     await requestContext.SendResult(result);
                 }
                 catch (Exception ex)
@@ -1765,7 +1851,272 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
             RequestContext<bool> requestContext)
         {
             Logger.Verbose("ChangeDatabaseRequest");
-            await requestContext.SendResult(ChangeConnectionDatabaseContext(changeDatabaseParams.OwnerUri, changeDatabaseParams.NewDatabase, true));
+            await requestContext.SendResult(await ChangeConnectionDatabaseContextAsync(changeDatabaseParams.OwnerUri, changeDatabaseParams.NewDatabase, true));
+        }
+
+        internal Task UpdateDatabaseContextAfterQueryAsync(ConnectionInfo info, string databaseName, CancellationToken cancellationToken)
+            => ChangeConnectionDatabaseContextAsync(info.OwnerUri, databaseName, false, cancellationToken, info);
+
+        private async Task ReconcileAfterGateAsync(ConnectionInfo info, Task gate)
+        {
+            await gate;
+            try
+            {
+                if (TryFindConnection(info.OwnerUri, out var current) && current == info)
+                {
+                    await ReconcileDatabaseContextAsync(info, info.ConnectionDetails.DatabaseName);
+                }
+            }
+            finally
+            {
+                info.ExitDatabaseContext();
+            }
+        }
+
+        /// <summary>
+        /// Asynchronously changes the database context of a connection without blocking on token acquisition or connection open.
+        /// </summary>
+        public Task<bool> ChangeConnectionDatabaseContextAsync(
+            string ownerUri,
+            string newDatabaseName,
+            bool force = false,
+            CancellationToken cancellationToken = default)
+            => ChangeConnectionDatabaseContextAsync(ownerUri, newDatabaseName, force, cancellationToken, null);
+
+        private async Task<bool> ChangeConnectionDatabaseContextAsync(string ownerUri, string newDatabaseName,
+            bool force, CancellationToken cancellationToken, ConnectionInfo queryConnection)
+        {
+            if (queryConnection == null)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+            if (TryFindConnection(ownerUri, out ConnectionInfo info) && (queryConnection == null || info == queryConnection))
+            {
+                Task gate = info.EnterDatabaseContextAsync(queryConnection == null ? cancellationToken : CancellationToken.None);
+                if (queryConnection != null && !gate.IsCompleted)
+                {
+                    // A secondary open can depend on a lock held by this query's transaction.
+                    // Publish USE now so the client can run COMMIT or ROLLBACK on the primary.
+                    bool acquiredPrimary = info.DefaultConnectionGate.Wait(0);
+                    _ = ReconcileAfterGateAsync(info, gate).ContinueWithOnFaulted(t =>
+                        Logger.Warning($"Failed to reconcile database context for {ownerUri}: {t.Exception}"));
+                    if (acquiredPrimary)
+                    {
+                        try
+                        {
+                            if (TryFindConnection(ownerUri, out var current) && current == info)
+                            {
+                                await ReconcileDatabaseContextAsync(info, info.ConnectionDetails.DatabaseName, primaryOnly: true);
+                            }
+                        }
+                        finally
+                        {
+                            info.DefaultConnectionGate.Release();
+                        }
+                    }
+                    return false;
+                }
+                await gate;
+                string previousDatabase = null;
+                bool notificationAttempted = false;
+                try
+                {
+                    if (!TryFindConnection(ownerUri, out var current) || current != info)
+                    {
+                        throw new InvalidOperationException(SR.ConnectionServiceListDbErrorNotConnected(ownerUri));
+                    }
+
+                    previousDatabase = info.ConnectionDetails.DatabaseName;
+                    // A user-issued USE may already have changed the default session. Establish
+                    // its context before touching secondary sessions, which can fail independently.
+                    foreach (string key in info.AllConnectionTypes.OrderByDescending(key => key == ConnectionType.Default))
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        info.TryGetConnection(key, out DbConnection conn);
+
+                        if (key != ConnectionType.Default && conn != null && (conn.State != ConnectionState.Open
+                            || (info.IsEditConnectionLeased(conn) && conn.Database != newDatabaseName)))
+                        {
+                            RemoveCachedConnection(info, key, conn);
+                            continue;
+                        }
+
+                        if (conn != null && conn.Database != newDatabaseName && conn.State == ConnectionState.Open)
+                        {
+                            if (info.IsCloud && force)
+                            {
+                                var details = info.ConnectionDetails.Clone();
+                                details.DatabaseName = newDatabaseName;
+                                string connectionString = BuildConnectionString(details);
+                                string azureToken = await info.GetAzureTokenAsync(cancellationToken);
+                                DbConnection connection = info.Factory.CreateSqlConnection(connectionString, azureToken);
+                                try
+                                {
+                                    await OpenConnectionAsync(connection, cancellationToken);
+                                }
+                                catch
+                                {
+                                    connection.Dispose();
+                                    throw;
+                                }
+                                if (!info.ConnectionTypeToConnectionMap.TryUpdate(key, connection, conn))
+                                {
+                                    connection.Dispose();
+                                    throw new InvalidOperationException(SR.ConnectionServiceListDbErrorNotConnected(ownerUri));
+                                }
+                                conn.Dispose();
+                            }
+                            else
+                            {
+                                await conn.ChangeDatabaseAsync(newDatabaseName, cancellationToken);
+                            }
+                        }
+                        if (key == ConnectionType.Default)
+                        {
+                            info.ConnectionDetails.DatabaseName = newDatabaseName;
+                        }
+                    }
+
+                    var serverInfo = await GetDatabaseContextServerInfoAsync(info, cancellationToken);
+                    notificationAttempted = true;
+                    await NotifyDatabaseChangedAsync(info, serverInfo);
+                    return true;
+                }
+                catch (Exception e)
+                {
+                    if (!notificationAttempted && TryFindConnection(ownerUri, out var current) && current == info)
+                    {
+                        await ReconcileDatabaseContextAsync(info, previousDatabase);
+                    }
+                    if (e is OperationCanceledException && cancellationToken.IsCancellationRequested)
+                    {
+                        if (queryConnection != null)
+                        {
+                            return false;
+                        }
+                        throw;
+                    }
+                    Logger.Error($"Failed to change database context to [{newDatabaseName}] for OwnerUri [{ownerUri}]: {e}");
+                }
+                finally
+                {
+                    info.ExitDatabaseContext();
+                }
+            }
+            return false;
+        }
+
+        private Task NotifyDatabaseChangedAsync(ConnectionInfo info, ServerInfo serverInfo)
+        {
+            IConnectionSummary summary = info.ConnectionDetails;
+            return ServiceHost.SendEvent(ConnectionChangedNotification.Type, new ConnectionChangedParams
+            {
+                Connection = summary.Clone(),
+                OwnerUri = info.OwnerUri,
+                ServerInfo = serverInfo
+            });
+        }
+
+        private async Task ReconcileDatabaseContextAsync(ConnectionInfo info, string previousDatabase, bool primaryOnly = false)
+        {
+            if (info.TryGetConnection(ConnectionType.Default, out DbConnection primary) && primary.State == ConnectionState.Open)
+            {
+                if (primaryOnly)
+                {
+                    info.PendingSecondaryDatabase = primary.Database;
+                }
+                info.ConnectionDetails.DatabaseName = primary.Database;
+            }
+
+            if (!primaryOnly)
+            {
+                foreach (var pair in info.ConnectionTypeToConnectionMap)
+                {
+                    if (pair.Key != ConnectionType.Default &&
+                        (pair.Value.State != ConnectionState.Open || pair.Value.Database != info.ConnectionDetails.DatabaseName))
+                    {
+                        RemoveCachedConnection(info, pair.Key, pair.Value);
+                    }
+                }
+                info.PendingSecondaryDatabase = null;
+            }
+
+            if (info.ConnectionDetails.DatabaseName != previousDatabase)
+            {
+                // Do not start another metadata query while recovering a failed or cancelled switch.
+                try
+                {
+                    await NotifyDatabaseChangedAsync(info, null);
+                }
+                catch (Exception ex)
+                {
+                    Logger.Warning($"Failed to report reconciled database context for {info.OwnerUri}: {ex}");
+                }
+            }
+        }
+
+        private static void RemoveCachedConnection(ConnectionInfo info, string key, DbConnection connection)
+        {
+            if (info.ConnectionTypeToConnectionMap.TryRemove(new KeyValuePair<string, DbConnection>(key, connection)))
+            {
+                if (key == ConnectionType.Edit)
+                {
+                    info.ReleaseEditConnection(connection);
+                }
+                else
+                {
+                    connection.Dispose();
+                }
+            }
+        }
+
+        private async Task<ServerInfo> GetDatabaseContextServerInfoAsync(ConnectionInfo info, CancellationToken cancellationToken = default)
+        {
+            if (!info.TryGetConnection(ConnectionType.Default, out DbConnection defaultConnection)
+                || defaultConnection.State != ConnectionState.Open)
+            {
+                return null;
+            }
+
+            try
+            {
+                ConnectionDetails details = info.ConnectionDetails.Clone();
+                if (IsDedicatedAdminConnection(details))
+                {
+                    Logger.Warning("Skipping database metadata refresh because a dedicated administrator connection cannot open another session.");
+                    return null;
+                }
+
+                details.AzureAccountToken = await info.GetAzureTokenAsync(cancellationToken);
+
+                var builder = CreateConnectionStringBuilder(details);
+                builder.Enlist = false;
+                using (DbConnection connection = info.Factory.CreateSqlConnection(builder.ConnectionString, details.AzureAccountToken))
+                {
+                    await OpenConnectionAsync(connection, cancellationToken);
+                    var metadata = await ReliableConnectionHelper.ReadDatabaseContextAsync(connection, cancellationToken);
+                    // Host properties come from SMO at connect time. Switching databases only
+                    // needs to refresh the database-specific properties, not run SMO again.
+                    var initial = info.InitialServerInfo;
+                    if (initial != null && initial.MachineName == metadata.MachineName)
+                    {
+                        metadata.OsVersion = initial.OsVersion;
+                        metadata.CpuCount = initial.CpuCount;
+                        metadata.PhysicalMemoryInMB = initial.PhysicalMemoryInMB;
+                    }
+                    metadata.Options = new Dictionary<string, object>();
+                    return MapServerInfo(metadata);
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                Logger.Warning("Unable to refresh server metadata after changing database context: " + ex.Message);
+                return null;
+            }
         }
 
         /// <summary>
@@ -1789,6 +2140,11 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
 
                         if (conn != null && conn.Database != newDatabaseName && conn.State == ConnectionState.Open)
                         {
+                            if (info.IsEditConnectionLeased(conn))
+                            {
+                                RemoveCachedConnection(info, key, conn);
+                                continue;
+                            }
                             if (info.IsCloud && force)
                             {
                                 conn.Close();
@@ -1951,6 +2307,58 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
         public static SqlConnection OpenSqlConnection(ConnectionInfo connInfo, string featureName = null)
             => OpenSqlConnection(connInfo, featureName, isSmoServerConnection: false);
 
+        /// <summary>
+        /// Asynchronously creates and opens a new SqlConnection from a ConnectionInfo object.
+        /// </summary>
+        public static Task<SqlConnection> OpenSqlConnectionAsync(
+            ConnectionInfo connInfo,
+            string featureName = null,
+            CancellationToken cancellationToken = default)
+            => OpenSqlConnectionAsync(connInfo, featureName, isSmoServerConnection: false, cancellationToken);
+
+        private static async Task<SqlConnection> OpenSqlConnectionAsync(
+            ConnectionInfo connInfo,
+            string featureName,
+            bool isSmoServerConnection,
+            CancellationToken cancellationToken)
+        {
+            try
+            {
+                bool? originalPersistSecurityInfo = connInfo.ConnectionDetails.PersistSecurityInfo;
+                bool? originalPooling = connInfo.ConnectionDetails.Pooling;
+
+                bool shouldDisablePooling = !EnableGlobalConnectionPooling && featureName != Constants.LanguageServiceFeature;
+
+                connInfo.ConnectionDetails.PersistSecurityInfo = true;
+
+                if (shouldDisablePooling)
+                {
+                    connInfo.ConnectionDetails.Pooling = false;
+                }
+
+                connInfo.ConnectionDetails = FillInDefaultDetailsForConnections(connInfo.ConnectionDetails, featureName);
+
+                string connectionString = ConnectionService.BuildConnectionString(connInfo.ConnectionDetails, shouldDisablePooling);
+
+                connInfo.ConnectionDetails.PersistSecurityInfo = originalPersistSecurityInfo;
+                connInfo.ConnectionDetails.Pooling = originalPooling;
+
+                SqlConnection sqlConn = new SqlConnection(connectionString);
+                sqlConn.RetryLogicProvider = SqlRetryProviders.ServerlessDBRetryProvider();
+                await ConfigureSqlConnectionAuthAsync(sqlConn, connInfo, isSmoServerConnection);
+                await sqlConn.OpenAsync(cancellationToken);
+                return sqlConn;
+            }
+            catch (Exception ex)
+            {
+                string error = string.Format(CultureInfo.InvariantCulture,
+                    "Failed opening a SqlConnection: error:{0} inner:{1} stacktrace:{2}",
+                    ex.Message, ex.InnerException != null ? ex.InnerException.Message : string.Empty, ex.StackTrace);
+                Logger.Error(error);
+                throw;
+            }
+        }
+
         private static SqlConnection OpenSqlConnection(ConnectionInfo connInfo, string featureName, bool isSmoServerConnection)
         {
             try
@@ -2076,6 +2484,26 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
             }
         }
 
+        internal static async Task ConfigureSqlConnectionAuthAsync(SqlConnection sqlConn, ConnectionInfo connInfo, bool isSmoServerConnection = false)
+        {
+            if (connInfo.AzureTokenFetcher != null && connInfo.ConnectionDetails.AuthenticationType == AzureMFA)
+            {
+                if (isSmoServerConnection)
+                {
+                    var (token, _) = await connInfo.AzureTokenFetcher(connInfo.AzureResourceUri);
+                    sqlConn.AccessToken = token;
+                }
+                else
+                {
+                    sqlConn.AccessTokenCallback = ToSqlAccessTokenCallback(connInfo.AzureTokenFetcher, connInfo);
+                }
+            }
+            else if (connInfo.ConnectionDetails.AzureAccountToken != null && connInfo.ConnectionDetails.AuthenticationType == AzureMFA)
+            {
+                sqlConn.AccessToken = connInfo.ConnectionDetails.AzureAccountToken;
+            }
+        }
+
         public static void EnsureConnectionIsOpen(DbConnection conn, bool forceReopen = false)
         {
             // verify that the connection is open
@@ -2096,6 +2524,32 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
                     // try to reopen the connection
                     conn.Open();
                 }
+            }
+        }
+
+        public static async Task EnsureConnectionIsOpenAsync(
+            DbConnection conn,
+            CancellationToken cancellationToken = default,
+            bool forceReopen = false)
+        {
+            if (conn == null)
+            {
+                return;
+            }
+
+            if (conn.State != ConnectionState.Open || forceReopen)
+            {
+                try
+                {
+                    conn.Close();
+                }
+                catch
+                {
+                    // ignore any exceptions thrown from .Close
+                    // if the connection is really broken the .OpenAsync call will throw
+                }
+
+                await conn.OpenAsync(cancellationToken);
             }
         }
 

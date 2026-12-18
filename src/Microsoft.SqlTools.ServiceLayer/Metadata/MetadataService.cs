@@ -78,9 +78,9 @@ namespace Microsoft.SqlTools.ServiceLayer.Metadata
                 var metadata = new List<ObjectMetadata>();
                 if (connInfo != null)
                 {
-                    using (SqlConnection sqlConn = ConnectionService.OpenSqlConnection(connInfo, "Metadata"))
+                    using (SqlConnection sqlConn = await ConnectionService.OpenSqlConnectionAsync(connInfo, "Metadata"))
                     {
-                        ReadMetadata(sqlConn, metadata);
+                        await ReadMetadataAsync(sqlConn, metadata);
                     }
                 }
 
@@ -127,13 +127,18 @@ namespace Microsoft.SqlTools.ServiceLayer.Metadata
         internal static Task HandleGetServerContextualizationRequest(GetServerContextualizationParams contextualizationParams,
             RequestContext<GetServerContextualizationResult> requestContext)
         {
-            _ = Task.Factory.StartNew(async () =>
+            _ = Task.Run(async () =>
             {
-                await GetServerContextualization(contextualizationParams, requestContext);
-            },
-            CancellationToken.None,
-            TaskCreationOptions.None,
-            TaskScheduler.Default);
+                try
+                {
+                    await GetServerContextualization(contextualizationParams, requestContext);
+                }
+                catch (Exception ex)
+                {
+                    Logger.Error($"Failed to get server contextualization: {ex}");
+                    await requestContext.SendError(ex.Message);
+                }
+            });
 
             return Task.CompletedTask;
         }
@@ -150,24 +155,25 @@ namespace Microsoft.SqlTools.ServiceLayer.Metadata
             {
                 if (MetadataScriptTempFileStream.IsScriptTempFileUpdateNeeded(connectionInfo.ConnectionDetails.ServerName))
                 {
-                    using (SqlConnection sqlConn = ConnectionService.OpenSqlConnection(connectionInfo, "metadata"))
+                    using (SqlConnection sqlConn = await ConnectionService.OpenSqlConnectionAsync(connectionInfo, "metadata"))
                     {
                         var scripts = SmoScripterHelpers.GenerateDatabaseScripts(sqlConn, contextualizationParams.DatabaseName)?.ToArray();
                         if (scripts != null)
                         {
+                            await requestContext.SendResult(new GetServerContextualizationResult()
+                            {
+                                Context = string.Join('\n', scripts)
+                            });
+
+                            // Cache write happens after the response is sent; treat failures as best-effort
+                            // so we never attempt to send a duplicate error response for the same request.
                             try
                             {
-                                await requestContext.SendResult(new GetServerContextualizationResult()
-                                {
-                                    Context = string.Join('\n', scripts)
-                                });
-
                                 MetadataScriptTempFileStream.Write(connectionInfo.ConnectionDetails.ServerName, contextualizationParams.DatabaseName, scripts);
                             }
                             catch (Exception ex)
                             {
-                                Logger.Error($"An error was encountered while generating server contextualization scripts. Error: {ex.Message}");
-                                throw;
+                                Logger.Warning($"Unable to cache server contextualization scripts: {ex.Message}");
                             }
                         }
                         else
@@ -212,7 +218,7 @@ namespace Microsoft.SqlTools.ServiceLayer.Metadata
             ColumnMetadata[] metadata = null;
             if (connInfo != null)
             {
-                using (SqlConnection sqlConn = ConnectionService.OpenSqlConnection(connInfo, "Metadata"))
+                using (SqlConnection sqlConn = await ConnectionService.OpenSqlConnectionAsync(connInfo, "Metadata"))
                 {
                     TableMetadata table = new SmoMetadataFactory().GetObjectMetadata(
                         sqlConn, metadataParams.Schema,
@@ -234,9 +240,9 @@ namespace Microsoft.SqlTools.ServiceLayer.Metadata
         }
 
         /// <summary>
-        /// Read metadata for the current connection
+        /// Asynchronously reads metadata for the current connection.
         /// </summary>
-        internal static void ReadMetadata(SqlConnection sqlConn, List<ObjectMetadata> metadata)
+        internal static async Task ReadMetadataAsync(SqlConnection sqlConn, List<ObjectMetadata> metadata, CancellationToken cancellationToken = default)
         {
             string sql =
                 @"SELECT s.name AS schema_name, o.[name] AS object_name, o.[type] AS object_type
@@ -253,9 +259,9 @@ namespace Microsoft.SqlTools.ServiceLayer.Metadata
 
             using (SqlCommand sqlCommand = new SqlCommand(sql, sqlConn))
             {
-                using (var reader = sqlCommand.ExecuteReader())
+                using (var reader = await sqlCommand.ExecuteReaderAsync(cancellationToken))
                 {
-                    while (reader.Read())
+                    while (await reader.ReadAsync(cancellationToken))
                     {
                         var schemaName = reader[0] as string;
                         var objectName = reader[1] as string;

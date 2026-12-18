@@ -135,6 +135,10 @@
     <comment>.
  Parameters: 0 - uri (string) </comment>
   </data>
+  <data name="ConnectionServiceDatabaseChangedDuringOpen" xml:space="preserve">
+    <value>The database changed while the connection was opening. Verify the selected database and try again.</value>
+    <comment></comment>
+  </data>
   <data name="ConnectionServiceConnectionCanceled" xml:space="preserve">
     <value>Connection canceled</value>
     <comment></comment>
@@ -498,6 +502,10 @@
   </data>
   <data name="EditDataCommitInProgress" xml:space="preserve">
     <value>A commit task is in progress. Please wait for completion.</value>
+    <comment></comment>
+  </data>
+  <data name="EditDataCommitOutcomeUnknown" xml:space="preserve">
+    <value>The edit was cancelled after the command started. Changes may have been saved. Reload the table before making more edits.</value>
     <comment></comment>
   </data>
   <data name="EditDataComputedColumnPlaceholder" xml:space="preserve">
