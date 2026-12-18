@@ -9,7 +9,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Composition;
 using System.Linq;
 using Microsoft.SqlServer.Management.Smo;
 using Microsoft.SqlServer.Management.Smo.Broker;
@@ -20,7 +19,6 @@ using Index = Microsoft.SqlServer.Management.Smo.Index;
 namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
 {
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlDatabaseQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(Database) };
@@ -47,7 +45,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlLinkedServerLoginQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(LinkedServer) };
@@ -74,7 +71,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlLoginQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(Login) };
@@ -101,7 +97,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlServerRoleQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(ServerRole) };
@@ -128,7 +123,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlCredentialQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(Credential) };
@@ -155,7 +149,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlCryptographicProviderQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(CryptographicProvider) };
@@ -182,7 +175,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlServerAuditQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(Audit) };
@@ -209,7 +201,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlServerAuditSpecificationQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(ServerAuditSpecification) };
@@ -236,7 +227,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlEndpointQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(Endpoint) };
@@ -263,7 +253,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlLinkedServerQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(LinkedServer) };
@@ -290,7 +279,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlServerDdlTriggerQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(ServerDdlTrigger) };
@@ -320,7 +308,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlErrorMessageQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(UserDefinedMessage) };
@@ -347,7 +334,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlTableQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(Table) };
@@ -396,7 +382,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlHistoryTableQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(Table) };
@@ -423,7 +408,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlViewQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(View) };
@@ -472,7 +456,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlSynonymQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(Synonym) };
@@ -524,7 +507,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlColumnQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(Column) };
@@ -551,7 +533,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlIndexQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(Index) };
@@ -578,7 +559,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlCheckQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(Check) };
@@ -605,7 +585,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlForeignKeyConstraintQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(ForeignKey) };
@@ -632,7 +611,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlDefaultConstraintQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(DefaultConstraint) };
@@ -690,7 +668,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlDmlTriggerQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(Trigger) };
@@ -733,7 +710,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlFullTextIndexQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(FullTextIndex) };
@@ -764,7 +740,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlStatisticQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(Statistic) };
@@ -791,7 +766,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlDatabaseDdlTriggerQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(DatabaseDdlTrigger) };
@@ -821,7 +795,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlAssemblyQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(SqlAssembly) };
@@ -848,7 +821,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlSequenceQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(Sequence) };
@@ -897,7 +869,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlUserDefinedDataTypeQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(UserDefinedDataType) };
@@ -949,7 +920,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlUserDefinedTableTypeQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(UserDefinedTableType) };
@@ -998,7 +968,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlXmlSchemaCollectionQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(XmlSchemaCollection) };
@@ -1047,7 +1016,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlUserDefinedTypeQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(UserDefinedType) };
@@ -1096,7 +1064,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlUserDefinedFunctionQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(UserDefinedFunction) };
@@ -1145,7 +1112,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlUserDefinedFunctionParameterQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(UserDefinedFunctionParameter) };
@@ -1172,7 +1138,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlUserDefinedAggregateQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(UserDefinedAggregate) };
@@ -1221,7 +1186,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlUserDefinedAggregateParameterQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(UserDefinedAggregateParameter) };
@@ -1248,7 +1212,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlFileGroupQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(FileGroup) };
@@ -1275,7 +1238,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlFileQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(DataFile) };
@@ -1302,7 +1264,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlFullTextCatalogQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(FullTextCatalog) };
@@ -1329,7 +1290,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlFullTextStopListQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(FullTextStopList) };
@@ -1356,7 +1316,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlPartitionFunctionQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(PartitionFunction) };
@@ -1383,7 +1342,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlPartitionSchemeQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(PartitionScheme) };
@@ -1410,7 +1368,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlSearchPropertyListQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(SearchPropertyList) };
@@ -1437,7 +1394,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlUserQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(User) };
@@ -1464,7 +1420,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlSchemaQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(Schema) };
@@ -1491,7 +1446,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlAsymmetricKeyQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(AsymmetricKey) };
@@ -1518,7 +1472,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlCertificateQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(Certificate) };
@@ -1545,7 +1498,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlSymmetricKeyQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(SymmetricKey) };
@@ -1572,7 +1524,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlDatabaseEncryptionKeyQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(DatabaseEncryptionKey) };
@@ -1600,7 +1551,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlMasterKeyQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(MasterKey) };
@@ -1628,7 +1578,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlDatabaseAuditSpecificationQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(DatabaseAuditSpecification) };
@@ -1655,7 +1604,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlSecurityPolicyQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(SecurityPolicy) };
@@ -1682,7 +1630,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlDatabaseCredentialQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(DatabaseScopedCredential) };
@@ -1709,7 +1656,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlRoleQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(DatabaseRole) };
@@ -1736,7 +1682,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlApplicationRoleQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(ApplicationRole) };
@@ -1763,7 +1708,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlColumnMasterKeyQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(ColumnMasterKey) };
@@ -1790,7 +1734,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlColumnEncryptionKeyQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(ColumnEncryptionKey) };
@@ -1817,7 +1760,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlServiceBrokerQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(ServiceBroker) };
@@ -1845,7 +1787,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlServiceQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(BrokerService) };
@@ -1872,7 +1813,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlContractQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(ServiceContract) };
@@ -1899,7 +1839,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlQueueQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(ServiceQueue) };
@@ -1926,7 +1865,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlRemoteServiceBindingQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(RemoteServiceBinding) };
@@ -1953,7 +1891,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlBrokerPriorityQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(BrokerPriority) };
@@ -1980,7 +1917,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlMessageTypeQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(MessageType) };
@@ -2007,7 +1943,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlExternalDataSourceQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(ExternalDataSource) };
@@ -2034,7 +1969,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlExternalFileFormatQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(ExternalFileFormat) };
@@ -2061,7 +1995,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlProcedureQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(StoredProcedure) };
@@ -2110,7 +2043,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlExtendedStoredProcedureQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(ExtendedStoredProcedure) };
@@ -2137,7 +2069,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlStoredProcedureParameterQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(StoredProcedureParameter) };
@@ -2164,7 +2095,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlPartitionFunctionParameterQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(PartitionFunctionParameter) };
@@ -2191,7 +2121,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(SmoQuerier))]
     internal partial class SqlBuiltInTypeQuerier: SmoQuerier
     {
         Type[] supportedTypes = new Type[] { typeof(SystemDataType) };
@@ -2216,6 +2145,83 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
             }
             return Enumerable.Empty<SqlSmoObject>();
         }
+    }
+
+    internal static class SmoQueriers
+    {
+        internal static SmoQuerier[] CreateAll() => new SmoQuerier[]
+        {
+            new SqlDatabaseQuerier(),
+            new SqlLinkedServerLoginQuerier(),
+            new SqlLoginQuerier(),
+            new SqlServerRoleQuerier(),
+            new SqlCredentialQuerier(),
+            new SqlCryptographicProviderQuerier(),
+            new SqlServerAuditQuerier(),
+            new SqlServerAuditSpecificationQuerier(),
+            new SqlEndpointQuerier(),
+            new SqlLinkedServerQuerier(),
+            new SqlServerDdlTriggerQuerier(),
+            new SqlErrorMessageQuerier(),
+            new SqlTableQuerier(),
+            new SqlHistoryTableQuerier(),
+            new SqlViewQuerier(),
+            new SqlSynonymQuerier(),
+            new SqlColumnQuerier(),
+            new SqlIndexQuerier(),
+            new SqlCheckQuerier(),
+            new SqlForeignKeyConstraintQuerier(),
+            new SqlDefaultConstraintQuerier(),
+            new SqlDmlTriggerQuerier(),
+            new SqlFullTextIndexQuerier(),
+            new SqlStatisticQuerier(),
+            new SqlDatabaseDdlTriggerQuerier(),
+            new SqlAssemblyQuerier(),
+            new SqlSequenceQuerier(),
+            new SqlUserDefinedDataTypeQuerier(),
+            new SqlUserDefinedTableTypeQuerier(),
+            new SqlXmlSchemaCollectionQuerier(),
+            new SqlUserDefinedTypeQuerier(),
+            new SqlUserDefinedFunctionQuerier(),
+            new SqlUserDefinedFunctionParameterQuerier(),
+            new SqlUserDefinedAggregateQuerier(),
+            new SqlUserDefinedAggregateParameterQuerier(),
+            new SqlFileGroupQuerier(),
+            new SqlFileQuerier(),
+            new SqlFullTextCatalogQuerier(),
+            new SqlFullTextStopListQuerier(),
+            new SqlPartitionFunctionQuerier(),
+            new SqlPartitionSchemeQuerier(),
+            new SqlSearchPropertyListQuerier(),
+            new SqlUserQuerier(),
+            new SqlSchemaQuerier(),
+            new SqlAsymmetricKeyQuerier(),
+            new SqlCertificateQuerier(),
+            new SqlSymmetricKeyQuerier(),
+            new SqlDatabaseEncryptionKeyQuerier(),
+            new SqlMasterKeyQuerier(),
+            new SqlDatabaseAuditSpecificationQuerier(),
+            new SqlSecurityPolicyQuerier(),
+            new SqlDatabaseCredentialQuerier(),
+            new SqlRoleQuerier(),
+            new SqlApplicationRoleQuerier(),
+            new SqlColumnMasterKeyQuerier(),
+            new SqlColumnEncryptionKeyQuerier(),
+            new SqlServiceBrokerQuerier(),
+            new SqlServiceQuerier(),
+            new SqlContractQuerier(),
+            new SqlQueueQuerier(),
+            new SqlRemoteServiceBindingQuerier(),
+            new SqlBrokerPriorityQuerier(),
+            new SqlMessageTypeQuerier(),
+            new SqlExternalDataSourceQuerier(),
+            new SqlExternalFileFormatQuerier(),
+            new SqlProcedureQuerier(),
+            new SqlExtendedStoredProcedureQuerier(),
+            new SqlStoredProcedureParameterQuerier(),
+            new SqlPartitionFunctionParameterQuerier(),
+            new SqlBuiltInTypeQuerier(),
+        };
     }
 }
 

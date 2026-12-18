@@ -6,7 +6,6 @@
 #nullable disable
 
 using System;
-using System.Composition;
 using System.Diagnostics;
 using Babel.ParserGenerator;
 using Microsoft.SqlServer.Management.SqlParser.SqlCodeDom;
@@ -14,8 +13,6 @@ using Microsoft.SqlTools.Utility;
 
 namespace Microsoft.SqlTools.LanguageService.Formatter
 {
-
-    [Export(typeof(ASTNodeFormatterFactory))]
     internal class SqlBinaryQueryExpressionFormatterFactory : ASTNodeFormatterFactoryT<SqlBinaryQueryExpression>
     {
         protected override ASTNodeFormatter DoCreate(FormatterVisitor visitor, SqlBinaryQueryExpression codeObject)

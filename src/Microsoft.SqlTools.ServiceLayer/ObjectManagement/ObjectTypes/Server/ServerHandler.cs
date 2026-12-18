@@ -12,7 +12,6 @@ using Microsoft.SqlTools.ServiceLayer.Connection;
 using Microsoft.SqlTools.ServiceLayer.Management;
 using Microsoft.SqlTools.ServiceLayer.ObjectManagement.Contracts;
 using Microsoft.SqlTools.ServiceLayer.ObjectManagement.ObjectTypes.Server;
-using Microsoft.SqlTools.ServiceLayer.ServerConfigurations;
 using Microsoft.SqlTools.ServiceLayer.Utility;
 
 namespace Microsoft.SqlTools.ServiceLayer.ObjectManagement
@@ -23,7 +22,6 @@ namespace Microsoft.SqlTools.ServiceLayer.ObjectManagement
     public class ServerHandler : ObjectTypeHandler<ServerInfo, ServerViewContext>
     {
         private ServerViewInfo serverViewInfo = new ServerViewInfo();
-        private ServerConfigService configService = new ServerConfigService();
 
         public ServerHandler(ConnectionService connectionService) : base(connectionService)
         {

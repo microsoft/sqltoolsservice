@@ -12,8 +12,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Reflection;
-using System.Runtime.Loader;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.SqlServer.Management.Common;
@@ -24,13 +22,11 @@ using Microsoft.SqlServer.Management.SqlParser.Intellisense;
 using Microsoft.SqlServer.Management.SqlParser.Parser;
 using Microsoft.SqlServer.Management.SqlParser.SqlCodeDom;
 using DacModel = Microsoft.SqlServer.Dac.Model;
-using Microsoft.SqlTools.Extensibility;
 using Microsoft.SqlTools.Hosting.Protocol;
 using Microsoft.SqlTools.LanguageService.AutoParameterizaition;
 using Microsoft.SqlTools.LanguageService.Connection;
 using Microsoft.SqlTools.LanguageService.Connection.Contracts;
 using Microsoft.SqlTools.LanguageService.LanguageServices.Completion;
-using Microsoft.SqlTools.LanguageService.LanguageServices.Completion.Extension;
 using Microsoft.SqlTools.LanguageService.LanguageServices.Contracts;
 using Microsoft.SqlTools.LanguageService.Scripting;
 using Microsoft.SqlTools.ServiceLayer.SqlContext;
@@ -98,10 +94,6 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
 
         internal const int PeekDefinitionTimeout = 10 * OneSecond;
 
-        internal const int ExtensionLoadingTimeout = 10 * OneSecond;
-
-        internal const int CompletionExtTimeout = 200;
-
         // The parser recurses deeply on large scripts, so it runs on a thread with a larger stack.
         internal const int ParseThreadStackSize = 5 * 1024 * 1024;
 
@@ -140,8 +132,6 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
             = new Lazy<ConcurrentDictionary<string, ScriptParseInfo>>(
                 () => new ConcurrentDictionary<string, ScriptParseInfo>(StringComparer.OrdinalIgnoreCase));
 
-        private readonly ConcurrentDictionary<string, ICompletionExtension> completionExtensions = new();
-        private readonly ConcurrentDictionary<string, DateTime> extAssemblyLastUpdateTime = new();
         private readonly ConcurrentDictionary<string, AsyncLock> uriAsyncLocks = new(StringComparer.OrdinalIgnoreCase);
         private readonly ConcurrentDictionary<string, CompletionRequestState> completionRequestStates = new(StringComparer.OrdinalIgnoreCase);
 
@@ -420,8 +410,6 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
             // Parallel safe because same-URI flavor transitions are serialized before shared state is updated.
             serviceHost.SetEventHandler(LanguageFlavorChangeNotification.Type, HandleDidChangeLanguageFlavorNotification, isParallelProcessingSupported: true);
 
-            serviceHost.SetRequestHandler(CompletionExtLoadRequest.Type, HandleCompletionExtLoadRequest);
-
             // Register a no-op shutdown task for validation of the shutdown logic
             serviceHost.RegisterShutdownTask((shutdownParams, shutdownRequestContext) =>
             {
@@ -460,82 +448,6 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
         #endregion
 
         #region Request Handlers
-
-        /// <summary>
-        /// Completion extension load request callback
-        /// </summary>
-        /// <param name="param"></param>
-        /// <param name="requestContext"></param>
-        /// <returns></returns>
-        internal async Task HandleCompletionExtLoadRequest(CompletionExtensionParams param, RequestContext<bool> requestContext)
-        {
-            //register the new assembly
-            var serviceProvider = (ExtensionServiceProvider)ServiceHostInstance.ServiceProvider;
-            var assembly = AssemblyLoadContext.Default.LoadFromAssemblyPath(param.AssemblyPath);
-            var assemblies = new Assembly[] { assembly };
-            serviceProvider.AddAssembliesToConfiguration<ICompletionExtension>(assemblies);
-            foreach (var ext in serviceProvider.GetServices<ICompletionExtension>())
-            {
-                var cancellationTokenSource = new CancellationTokenSource(ExtensionLoadingTimeout);
-                var cancellationToken = cancellationTokenSource.Token;
-                string extName = ext.Name;
-                string extTypeName = ext.GetType().FullName;
-                if (extTypeName != param.TypeName)
-                {
-                    continue;
-                }
-
-                if (!CheckIfAssemblyShouldBeLoaded(param.AssemblyPath, extTypeName))
-                {
-                    await requestContext.SendError(string.Format("Skip loading {0} because it's already loaded", param.AssemblyPath));
-                    return;
-                }
-
-                await ext.Initialize(param.Properties, cancellationToken).WithTimeout(ExtensionLoadingTimeout);
-                cancellationTokenSource.Dispose();
-                if (!string.IsNullOrEmpty(extName))
-                {
-                    completionExtensions[extName] = ext;
-                    await requestContext.SendResult(true);
-                    return;
-                }
-                else
-                {
-                    await requestContext.SendError(string.Format("Skip loading an unnamed completion extension from {0}", param.AssemblyPath));
-                    return;
-                }
-            }
-
-            await requestContext.SendError(string.Format("Couldn't discover completion extension with type {0} in {1}", param.TypeName, param.AssemblyPath));
-        }
-
-        /// <summary>
-        /// Check whether a particular assembly should be reloaded based on
-        /// whether it's been updated since it was last loaded.
-        /// </summary>
-        /// <param name="assemblyPath">The assembly path</param>
-        /// <param name="extTypeName">The type loading from the assembly</param>
-        /// <returns></returns>
-        private bool CheckIfAssemblyShouldBeLoaded(string assemblyPath, string extTypeName)
-        {
-            var lastModified = File.GetLastWriteTime(assemblyPath);
-            if (extAssemblyLastUpdateTime.ContainsKey(extTypeName))
-            {
-                if (lastModified > extAssemblyLastUpdateTime[extTypeName])
-                {
-                    extAssemblyLastUpdateTime[extTypeName] = lastModified;
-                    return true;
-                }
-            }
-            else
-            {
-                extAssemblyLastUpdateTime[extTypeName] = lastModified;
-                return true;
-            }
-
-            return false;
-
-        }
 
         /// <summary>
         /// T-SQL syntax parse request callback
@@ -3185,8 +3097,6 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
             {
                 var scriptDocInfo = ScriptDocumentInfo.CreateDefaultDocumentInfo(textDocumentPosition, scriptFile);
                 resultCompletionItems = AutoCompleteHelper.GetDefaultCompletionItems(scriptDocInfo, useLowerCaseSuggestions);
-                //call completion extensions only for default completion list
-                resultCompletionItems = await ApplyCompletionExtensions(connInfo, resultCompletionItems, scriptDocInfo);
                 Logger.Verbose($"Sending default items for {scriptFile.ClientUri} as no ScriptParseInfo was found");
                 return resultCompletionItems;
             }
@@ -3208,7 +3118,7 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
                 {
                     ScriptDocumentInfo largeDocInfo = ScriptDocumentInfo.CreateDefaultDocumentInfo(textDocumentPosition, scriptFile);
                     CompletionItem[] largeDefaultItems = AutoCompleteHelper.GetDefaultCompletionItems(largeDocInfo, useLowerCaseSuggestions);
-                    return await ApplyCompletionExtensions(connInfo, largeDefaultItems, largeDocInfo);
+                    return largeDefaultItems;
                 }
 
                 ParseResult parseResult = await ParseAndBind(scriptFile, connInfo);
@@ -3257,8 +3167,6 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
             if (scriptParseInfo.ParseResult == null)
             {
                 resultCompletionItems = AutoCompleteHelper.GetDefaultCompletionItems(scriptDocumentInfo, useLowerCaseSuggestions);
-                //call completion extensions only for default completion list
-                resultCompletionItems = await ApplyCompletionExtensions(connInfo, resultCompletionItems, scriptDocumentInfo);
                 Logger.Verbose($"Sending default items for {scriptFile.ClientUri} as parse result was null");
                 return resultCompletionItems;
             }
@@ -3285,8 +3193,6 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
             if (resultCompletionItems == null)
             {
                 resultCompletionItems = AutoCompleteHelper.GetDefaultCompletionItems(scriptDocumentInfo, useLowerCaseSuggestions);
-                //call completion extensions only for default completion list
-                resultCompletionItems = await ApplyCompletionExtensions(connInfo, resultCompletionItems, scriptDocumentInfo);
                 Logger.Verbose($"Sending default items for {scriptFile.ClientUri} as no completions were found");
             }
 
@@ -3296,36 +3202,6 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
             }
 
             this.currentCompletionParseInfo = scriptParseInfo;
-            return resultCompletionItems;
-        }
-
-        /// <summary>
-        /// Run all completion extensions
-        /// </summary>
-        /// <param name="connInfo"></param>
-        /// <param name="resultCompletionItems"></param>
-        /// <param name="scriptDocumentInfo"></param>
-        /// <returns></returns>
-        private async Task<CompletionItem[]> ApplyCompletionExtensions(ConnectionInfoBase connInfo, CompletionItem[] resultCompletionItems, ScriptDocumentInfo scriptDocumentInfo)
-        {
-            //invoke the completion extensions
-            foreach (var completionExt in completionExtensions.Values)
-            {
-                var cancellationTokenSource = new CancellationTokenSource();
-                cancellationTokenSource.CancelAfter(CompletionExtTimeout);
-                var cancellationToken = cancellationTokenSource.Token;
-                try
-                {
-                    resultCompletionItems = await completionExt.HandleCompletionAsync(connInfo, scriptDocumentInfo, resultCompletionItems, cancellationToken).WithTimeout(CompletionExtTimeout);
-                }
-                catch (Exception e)
-                {
-                    Logger.Error(string.Format("Exception in calling completion extension {0}:\n{1}", completionExt.Name, e.ToString()));
-                }
-
-                cancellationTokenSource.Dispose();
-            }
-
             return resultCompletionItems;
         }
 

@@ -5,10 +5,12 @@
 
 #nullable disable
 
-using System.Collections.Generic;
 using System.Threading;
 using Microsoft.SqlTools.Extensibility;
 using Microsoft.SqlTools.Hosting;
+using Microsoft.SqlTools.ResourceProvider.Core;
+using Microsoft.SqlTools.ResourceProvider.Core.Authentication;
+using Microsoft.SqlTools.ResourceProvider.DefaultImpl;
 using Microsoft.SqlTools.Hosting.Protocol;
 using Microsoft.SqlTools.ServiceLayer.SqlContext;
 using Microsoft.SqlTools.Utility;
@@ -48,10 +50,7 @@ namespace Microsoft.SqlTools.ResourceProvider
 
         private static void InitializeRequestHandlersAndServices(UtilityServiceHost serviceHost, SqlToolsContext sqlToolsContext)
         {
-            // Load extension provider, which currently finds all exports in current DLL. Can be changed to find based
-            // on directory or assembly list quite easily in the future
-            ExtensionServiceProvider serviceProvider = ExtensionServiceProvider.CreateFromAssembliesInDirectory(GetResourceProviderExtensionDlls());
-
+            RegisteredServiceProvider serviceProvider = CreateServiceProvider();
             serviceProvider.RegisterSingleService(sqlToolsContext);
             serviceProvider.RegisterSingleService(serviceHost);
             
@@ -60,13 +59,19 @@ namespace Microsoft.SqlTools.ResourceProvider
             serviceHost.InitializeRequestHandlers();
         }
 
-        public static IEnumerable<string> GetResourceProviderExtensionDlls()
+        /// <summary>
+        /// Creates a service provider with the services in the resource provider assemblies. A new
+        /// <see cref="IHostedService"/> or Azure provider must be added here to be loaded.
+        /// </summary>
+        public static RegisteredServiceProvider CreateServiceProvider()
         {
-            return new string[] {
-                "SqlToolsResourceProviderService.dll",
-                "Microsoft.SqlTools.ResourceProvider.Core.dll",
-                "Microsoft.SqlTools.ResourceProvider.DefaultImpl.dll"
-            };
+            IHostedService[] hostedServices = [new AuthenticationService(), new ResourceProviderService()];
+            return new RegisteredServiceProvider()
+                .Register<IHostedService>(() => hostedServices)
+                .RegisterSingleService<IAzureAuthenticationManager>(new AzureAuthenticationManager())
+                .RegisterSingleService<IAzureResourceManager>(new AzureResourceManager())
+                .RegisterSingleService<IServerDiscoveryProvider>(new AzureSqlServerDiscoveryProvider())
+                .RegisterSingleService<IDatabaseDiscoveryProvider>(new AzureDatabaseDiscoveryProvider());
         }
 
         /// <summary>

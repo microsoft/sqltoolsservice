@@ -13,8 +13,6 @@ using Microsoft.SqlTools.ResourceProvider.Core.Extensibility;
 
 namespace Microsoft.SqlTools.ServiceLayer.UnitTests.ResourceProvider.Fakes
 {
-    [Exportable(typeof(ITrace), "Microsoft.SqlTools.ServiceLayer.UnitTests.ResourceProvider.Fakes.FakeTrace")
-]
     public class FakeTrace : ITrace
     {
         private readonly List<string> _traces = new List<string>(); 

@@ -29,13 +29,6 @@ namespace Microsoft.SqlTools.ResourceProvider.DefaultImpl
     /// Default implementation for <see cref="IAzureResourceManager" />
     /// Provides functionality to get azure resources by making Http request to the Azure REST API
     /// </summary>
-    [Exportable(
-        ServerTypes.SqlServer,
-        Categories.Azure,
-        typeof(IAzureResourceManager),
-        "Microsoft.SqlTools.ResourceProvider.DefaultImpl.AzureResourceManager",
-        1)
-    ]
     public class AzureResourceManager : ExportableBase, IAzureResourceManager
     {
         private readonly Uri _resourceManagementUri = new Uri("https://management.azure.com/");

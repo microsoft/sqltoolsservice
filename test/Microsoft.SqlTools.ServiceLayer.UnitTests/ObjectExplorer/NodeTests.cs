@@ -7,7 +7,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.IO;
 using System.Linq;
 using System.Threading;
 
@@ -74,9 +73,7 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.ObjectExplorer
                 IsCloud = defaultServerInfo.IsCloud
             };
 
-            var smoquery = typeof(SqlCore.ObjectExplorer.SmoModel.SmoQuerier).Assembly;
-            // TODO can all tests use the standard service provider?
-            ServiceProvider = ExtensionServiceProvider.CreateFromAssembliesInDirectory(Path.GetDirectoryName(smoquery.Location),new string[] { Path.GetFileName(smoquery.Location) });
+            ServiceProvider = new RegisteredServiceProvider().RegisterObjectExplorerServices();
         }
 
         [Test]
@@ -392,9 +389,6 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.ObjectExplorer
         public void ServerNodeChildrenShouldIncludeFoldersAndDatabases()
         {
             // Given a server with 1 database
-            SetupAndRegisterTestConnectionService();
-            ServiceProvider.RegisterSingleService(new ObjectExplorerService());
-
             string dbName = "DB1";
             Mock<NamedSmoObject> smoObjectMock = new Mock<NamedSmoObject>();
             smoObjectMock.SetupGet(s => s.Name).Returns(dbName);
@@ -403,7 +397,11 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.ObjectExplorer
             querierMock.Setup(q => q.Query(It.IsAny<SmoQueryContext>(), It.IsAny<string>(), false, It.IsAny<IEnumerable<string>>()))
                 .Returns(smoObjectMock.Object.SingleItemAsEnumerable());
 
-            ServiceProvider.Register<SmoQuerier>(() => new[] { querierMock.Object });
+            ServiceProvider = new RegisteredServiceProvider()
+                .Register<ChildFactory>(SmoChildFactories.CreateAll)
+                .Register<SmoQuerier>(() => new[] { querierMock.Object });
+            SetupAndRegisterTestConnectionService();
+            ServiceProvider.RegisterSingleService(new ObjectExplorerService());
 
             Server smoServer = new Server(new ServerConnection(new SqlConnection(fakeConnectionString)));
             ServerNode node = SetupServerNodeWithServer(smoServer);

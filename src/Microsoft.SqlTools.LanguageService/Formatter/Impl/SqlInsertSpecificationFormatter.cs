@@ -6,15 +6,12 @@
 #nullable disable
 
 using System.Collections.Generic;
-using System.Composition;
 using System.Diagnostics;
 using Babel.ParserGenerator;
 using Microsoft.SqlServer.Management.SqlParser.SqlCodeDom;
 
 namespace Microsoft.SqlTools.LanguageService.Formatter
 {
-
-    [Export(typeof(ASTNodeFormatterFactory))]
     internal class SqlInsertSpecificationFormatterFactory : ASTNodeFormatterFactoryT<SqlInsertSpecification>
     {
         protected override ASTNodeFormatter DoCreate(FormatterVisitor visitor, SqlInsertSpecification codeObject)

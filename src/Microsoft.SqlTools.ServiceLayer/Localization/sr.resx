@@ -820,88 +820,8 @@
     <value>Failed storing shared access signature token on the SQL Servers.</value>
     <comment></comment>
   </data>
-  <data name="CategoryLocal" xml:space="preserve">
-    <value>[Uncategorized (Local)]</value>
-    <comment>job categories</comment>
-  </data>
-  <data name="CategoryFromMsx" xml:space="preserve">
-    <value>Jobs from MSX</value>
-    <comment></comment>
-  </data>
-  <data name="CategoryMultiServer" xml:space="preserve">
-    <value>[Uncategorized (Multi-Server)]</value>
-    <comment></comment>
-  </data>
-  <data name="CategoryDBMaint" xml:space="preserve">
-    <value>Database Maintenance</value>
-    <comment></comment>
-  </data>
-  <data name="CategoryWebAssistant" xml:space="preserve">
-    <value>Web Assistant</value>
-    <comment></comment>
-  </data>
-  <data name="CategoryFullText" xml:space="preserve">
-    <value>Full-Text</value>
-    <comment></comment>
-  </data>
-  <data name="CategoryReplDistribution" xml:space="preserve">
-    <value>REPL-Distribution</value>
-    <comment></comment>
-  </data>
-  <data name="CategoryReplDistributionCleanup" xml:space="preserve">
-    <value>REPL-Distribution Cleanup</value>
-    <comment></comment>
-  </data>
-  <data name="CategoryReplHistoryCleanup" xml:space="preserve">
-    <value>REPL-History Cleanup</value>
-    <comment></comment>
-  </data>
-  <data name="CategoryReplLogReader" xml:space="preserve">
-    <value>REPL-LogReader</value>
-    <comment></comment>
-  </data>
-  <data name="CategoryReplMerge" xml:space="preserve">
-    <value>REPL-Merge</value>
-    <comment></comment>
-  </data>
-  <data name="CategoryReplSnapShot" xml:space="preserve">
-    <value>REPL-Snapshot</value>
-    <comment></comment>
-  </data>
-  <data name="CategoryReplCheckup" xml:space="preserve">
-    <value>REPL-Checkup</value>
-    <comment></comment>
-  </data>
-  <data name="CategoryReplCleanup" xml:space="preserve">
-    <value>REPL-Subscription Cleanup</value>
-    <comment></comment>
-  </data>
-  <data name="CategoryReplAlert" xml:space="preserve">
-    <value>REPL-Alert Response</value>
-    <comment></comment>
-  </data>
-  <data name="CategoryReplQReader" xml:space="preserve">
-    <value>REPL-QueueReader</value>
-    <comment></comment>
-  </data>
-  <data name="CategoryReplication" xml:space="preserve">
-    <value>Replication</value>
-    <comment></comment>
-  </data>
-  <data name="CategoryUncategorized" xml:space="preserve">
-    <value>[Uncategorized]</value>
-    <comment></comment>
-  </data>
   <data name="CategoryLogShipping" xml:space="preserve">
     <value>Log Shipping</value>
-    <comment></comment>
-  </data>
-  <data name="CategoryDBEngineTuningAdvisor" xml:space="preserve">
-    <value>Database Engine Tuning Advisor</value>
-    <comment></comment>
-  </data>
-  <data name="CategoryDataCollector" xml:space="preserve">
-    <value>Data Collector</value>
     <comment></comment>
   </data>
   <data name="UnknownSizeUnit" xml:space="preserve">
@@ -927,77 +847,13 @@
     <comment>.
  Parameters: 0 - ownerName (string) </comment>
   </data>
-  <data name="TargetServerNotSelected" xml:space="preserve">
-    <value>You must specify the Target Servers on which this multi server job will execute.</value>
-    <comment></comment>
-  </data>
-  <data name="ProxyAccountNotFound" xml:space="preserve">
-    <value>Proxy account &apos;{0}&apos; does not exist on the server.</value>
-    <comment>.
- Parameters: 0 - proxyName (string) </comment>
-  </data>
-  <data name="SysadminAccount" xml:space="preserve">
-    <value>SQL Server Agent Service Account</value>
-    <comment></comment>
-  </data>
-  <data name="JobAlreadyExists" xml:space="preserve">
-    <value>A job named &apos;{0}&apos; already exists.  Enter a unique name for the job.</value>
-    <comment>.
- Parameters: 0 - jobName (string) </comment>
-  </data>
-  <data name="JobStepNameCannotBeBlank" xml:space="preserve">
-    <value>The name of the job step cannot be blank.</value>
-    <comment></comment>
-  </data>
-  <data name="JobStepNameAlreadyExists" xml:space="preserve">
-    <value>There is already a step named &apos;{0}&apos; for this job. You must specify a different name.</value>
-    <comment>.
- Parameters: 0 - jobName (string) </comment>
-  </data>
-  <data name="AlertNameCannotBeBlank" xml:space="preserve">
-    <value>The name of the alert cannot be blank.</value>
-    <comment></comment>
-  </data>
-  <data name="CannotCreateNewAlert" xml:space="preserve">
-    <value>Cannot create new alert.</value>
-    <comment></comment>
-  </data>
-  <data name="CannotAlterAlert" xml:space="preserve">
-    <value>Cannot alter alert.</value>
-    <comment></comment>
-  </data>
   <data name="InvalidScheduleTitle" xml:space="preserve">
     <value>Invalid Schedule</value>
     <comment> Schedule error message</comment>
   </data>
-  <data name="InvalidWeeklySchedule" xml:space="preserve">
-    <value>Select at least one day to be part of this weekly schedule.</value>
-    <comment></comment>
-  </data>
-  <data name="StartDateGreaterThanEndDate" xml:space="preserve">
-    <value>The job schedule starting date cannot be greater than the ending date.</value>
-    <comment></comment>
-  </data>
   <data name="StartTimeGreaterThanEndTime" xml:space="preserve">
     <value>The job schedule starting time cannot be after the ending time.</value>
     <comment></comment>
-  </data>
-  <data name="EndTimeEqualToStartTime" xml:space="preserve">
-    <value>The job schedule ending time must be after the starting time.</value>
-    <comment></comment>
-  </data>
-  <data name="InvalidStartDate" xml:space="preserve">
-    <value>Start date must be on or after January 1, 1990.</value>
-    <comment></comment>
-  </data>
-  <data name="ScheduleNameAlreadyExists" xml:space="preserve">
-    <value>There is already a schedule named &apos;{0}&apos; for this job.  You must specify a different name.</value>
-    <comment>.
- Parameters: 0 - scheduleName (string) </comment>
-  </data>
-  <data name="JobServerIsNotAvailable" xml:space="preserve">
-    <value>Job server is not available</value>
-    <comment> Exception thrown when job server is not available</comment>
   </data>
   <data name="NeverBackedUp" xml:space="preserve">
     <value>Never</value>
@@ -1152,37 +1008,6 @@
   </data>
   <data name="SchemaCompareSessionNotFound" xml:space="preserve">
     <value>Could not find the schema compare session to cancel</value>
-    <comment></comment>
-  </data>
-  <data name="SqlAssessmentGenerateScriptTaskName" xml:space="preserve">
-    <value>Generate SQL Assessment script</value>
-    <comment></comment>
-  </data>
-  <data name="SqlAssessmentQueryInvalidOwnerUri" xml:space="preserve">
-    <value>Not connected to a server</value>
-    <comment></comment>
-  </data>
-  <data name="SqlAssessmentConnectingError" xml:space="preserve">
-    <value>Cannot connect to the server</value>
-    <comment></comment>
-  </data>
-  <data name="SqlAssessmentUnsuppoertedEdition" xml:space="preserve">
-    <value>Unsupported engine edition {0}</value>
-    <comment>.
- Parameters: 0 - editionCode (int) </comment>
-  </data>
-  <data name="CouldntFindAzureFunction" xml:space="preserve">
-    <value>Couldn&apos;t find Azure function with FunctionName &apos;{0}&apos; in {1}</value>
-    <comment>.
- Parameters: 0 - functionName (string), 1 - fileName (string) </comment>
-  </data>
-  <data name="MoreThanOneAzureFunctionWithName" xml:space="preserve">
-    <value>More than one Azure function found with the FunctionName &apos;{0}&apos; in {1}</value>
-    <comment>.
- Parameters: 0 - functionName (string), 1 - fileName (string) </comment>
-  </data>
-  <data name="SqlBindingsNet5NotSupported" xml:space="preserve">
-    <value>Adding SQL bindings is not supported for .NET 5</value>
     <comment></comment>
   </data>
   <data name="SqlPackageInvalidRequestParameters" xml:space="preserve">

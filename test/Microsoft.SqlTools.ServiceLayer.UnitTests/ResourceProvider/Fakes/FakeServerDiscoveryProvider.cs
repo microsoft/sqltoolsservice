@@ -11,9 +11,6 @@ using Microsoft.SqlTools.ResourceProvider.Core.Extensibility;
 
 namespace Microsoft.SqlTools.ServiceLayer.UnitTests.ResourceProvider.Fakes
 {
-    [Exportable(ServerTypeValue, CategoryValue
-    , typeof(IServerDiscoveryProvider), 
-    "Microsoft.SqlTools.ServiceLayer.UnitTests.ResourceProvider.Fakes.FakeServerDiscoveryProvider")]
     public class FakeServerDiscoveryProvider : ExportableBase, IServerDiscoveryProvider
     {
         public FakeServerDiscoveryProvider(IExportableMetadata metadata)

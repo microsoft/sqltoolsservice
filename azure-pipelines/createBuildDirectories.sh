@@ -23,7 +23,6 @@ dotnetProjectArray=(
     "./src/Microsoft.SqlTools.ResourceProvider.Core"
     "./src/Microsoft.SqlTools.ResourceProvider.DefaultImpl"
     "./src/Microsoft.SqlTools.ServiceLayer"
-    "./src/Microsoft.SqlTools.Migration"
     "./src/Microsoft.SqlTools.SqlCore"
     "./test/Microsoft.SqlTools.Authentication.UnitTests"
     "./test/Microsoft.SqlTools.ManagedBatchParser.IntegrationTests"
@@ -34,7 +33,6 @@ dotnetProjectArray=(
     "./test/Microsoft.SqlTools.ServiceLayer.TestDriver.Tests"
     "./test/Microsoft.SqlTools.ServiceLayer.TestEnvConfig"
     "./test/Microsoft.SqlTools.ServiceLayer.UnitTests"
-    "./test/Microsoft.SqlTools.Test.CompletionExtension"
 )
 
 configurations=(

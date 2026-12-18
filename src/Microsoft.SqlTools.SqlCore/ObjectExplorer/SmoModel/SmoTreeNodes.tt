@@ -20,7 +20,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Composition;
 using Microsoft.SqlServer.Management.Smo;
 using Microsoft.SqlTools.SqlCore.ObjectExplorer.Nodes;
 
@@ -110,9 +109,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
 
 				if (isAlwaysLeaf == null)
 				{
-						WriteLine("    [Export(typeof(ChildFactory))]");
-						WriteLine("    [Shared]");
-
 						WriteLine("    internal partial class {0}ChildFactory : {1}", type, childFactoryBaseClass);
 
 						WriteLine("    {");
@@ -507,6 +503,24 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
 		WriteLine("            return filterProperties.ToArray();");
         WriteLine("        }");
         WriteLine("    }");
+
+		/////////
+		// List every child factory, so they can be registered without searching the assembly for them
+		/////////
+		WriteLine("");
+		WriteLine("    internal static class SmoChildFactories");
+		WriteLine("    {");
+		WriteLine("        internal static ChildFactory[] CreateAll() => new ChildFactory[]");
+		WriteLine("        {");
+		foreach (var type in allNodes)
+		{
+				if (GetNodeElement(xmlFile, type).GetAttributeNode("IsAlwaysLeaf") == null)
+				{
+						WriteLine("            new {0}ChildFactory(),", type);
+				}
+		}
+		WriteLine("        };");
+		WriteLine("    }");
 #>
 }
 

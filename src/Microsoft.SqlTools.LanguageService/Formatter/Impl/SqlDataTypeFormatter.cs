@@ -5,15 +5,12 @@
 
 #nullable disable
 
-using System.Composition;
 using System.Diagnostics.CodeAnalysis;
 using Babel.ParserGenerator;
 using Microsoft.SqlServer.Management.SqlParser.SqlCodeDom;
 
 namespace Microsoft.SqlTools.LanguageService.Formatter
 {
-
-    [Export(typeof(ASTNodeFormatterFactory))]
     internal class SqlDataTypeFormatterFactory : ASTNodeFormatterFactoryT<SqlDataType>
     {
         protected override ASTNodeFormatter DoCreate(FormatterVisitor visitor, SqlDataType codeObject)

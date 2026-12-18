@@ -27,21 +27,12 @@
     <PackageReference Update="Microsoft.SqlServer.DacFx.Projects" Version="0.6.40-preview" />
     <PackageReference Update="Microsoft.Azure.Kusto.Data" Version="14.0.3" />
     <PackageReference Update="Microsoft.Azure.Kusto.Language" Version="9.0.4" />
-    <PackageReference Update="Microsoft.SqlServer.Assessment" Version="[1.1.17]" />
-    <PackageReference Update="Microsoft.SqlServer.Migration.Assessment" Version="1.0.20241001.3" />
-    <PackageReference Update="Microsoft.SqlServer.Migration.Logins" Version="1.0.20240920.1" />
-    <PackageReference Update="Microsoft.SqlServer.Management.QueryStoreModel" Version="163.55.1" />
     <PackageReference Update="Microsoft.SqlServer.Prose.Import" Version="9.2026.316-preview" />
     <PackageReference Update="Microsoft.SqlServer.Management.SqlParser" Version="180.4.0" />
     <PackageReference Update="Microsoft.SqlServer.TransactSql.ScriptDom" Version="180.154.0" />
-    <PackageReference Update="Microsoft.SqlServer.Migration.Tde" Version="1.0.0-preview.1.0.20230914.107" />
-    <PackageReference Update="Microsoft.SqlServer.Migration.SqlTargetProvisioning" Version="1.0.20241022.2" />
 
     <!-- Deprecated: TODO Migrate to Azure.Monitor.Query -->
     <PackageReference Update="Microsoft.Azure.OperationalInsights" Version="1.0.0" />
-    <PackageReference Update="Microsoft.CodeAnalysis.CSharp" Version="4.7.0" />
-    <PackageReference Update="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="4.7.0" />
-    <PackageReference Update="Microsoft.CodeAnalysis.Workspaces.Common" Version="4.7.0" />
 
     <PackageReference Update="Moq" Version="4.8.2" />
     <PackageReference Update="nunit" Version="3.13.3" />
@@ -86,7 +77,6 @@
   <ItemGroup>
     <PackageReference Update="Microsoft.Extensions.DependencyModel" Version="10.0.5" />
     <PackageReference Update="Microsoft.Extensions.FileSystemGlobbing" Version="10.0.5" />
-    <PackageReference Update="System.Composition" Version="10.0.5" />
     <PackageReference Update="System.Configuration.ConfigurationManager" Version="10.0.5" />
     <PackageReference Update="System.Drawing.Common" Version="10.0.5" />
     <PackageReference Update="System.IO.Packaging" Version="10.0.5" />

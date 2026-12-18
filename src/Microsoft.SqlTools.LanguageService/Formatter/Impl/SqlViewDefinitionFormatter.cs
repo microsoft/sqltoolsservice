@@ -7,7 +7,6 @@
 
 
 using System.Collections.Generic;
-using System.Composition;
 using System.Diagnostics;
 using System.Linq;
 using Babel.ParserGenerator;
@@ -15,8 +14,6 @@ using Microsoft.SqlServer.Management.SqlParser.SqlCodeDom;
 
 namespace Microsoft.SqlTools.LanguageService.Formatter
 {
-
-    [Export(typeof(ASTNodeFormatterFactory))]
     internal class SqlViewDefinitionFormatterFactory : ASTNodeFormatterFactoryT<SqlViewDefinition>
     {
         protected override ASTNodeFormatter DoCreate(FormatterVisitor visitor, SqlViewDefinition codeObject)

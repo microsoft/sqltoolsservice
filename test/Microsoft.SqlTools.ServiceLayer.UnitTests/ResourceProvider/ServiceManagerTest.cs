@@ -7,8 +7,8 @@
 
 using System;
 using System.Collections.Generic;
-using System.Reflection;
 using Microsoft.SqlTools.Extensibility;
+using Microsoft.SqlTools.ResourceProvider;
 using Microsoft.SqlTools.ResourceProvider.Core;
 using Microsoft.SqlTools.ResourceProvider.Core.Authentication;
 using Microsoft.SqlTools.ResourceProvider.Core.Extensibility;
@@ -104,11 +104,7 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.ResourceProvider
         public void GetShouldReturnDefaultAzureServiceGivenDefaultCatalog()
         {
             // given
-            ExtensionServiceProvider provider = ExtensionServiceProvider.Create(new Assembly[]
-            {
-                typeof(IAccountManager).Assembly,
-                typeof(IAzureResourceManager).Assembly
-            });
+            RegisteredServiceProvider provider = ResourceProviderHostLoader.CreateServiceProvider();
             var serverDefinition = new ServerDefinition("sqlserver", "azure");
 
             // when I query each provider
@@ -134,7 +130,7 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.ResourceProvider
         public void GetShouldReturnImplementedAzureServiceIfFoundInCatalog()
         {
             //given
-            ExtensionServiceProvider provider = ExtensionServiceProvider.Create(typeof(FakeAzureServerDiscoveryProvider).SingleItemAsEnumerable());
+            RegisteredServiceProvider provider = new RegisteredServiceProvider().RegisterSingleService<IServerDiscoveryProvider>(new FakeAzureServerDiscoveryProvider());
 
             //when
             IServerDiscoveryProvider serverDiscoveryProvider = ExtensionUtils.GetService<IServerDiscoveryProvider>(provider, new ServerDefinition("sqlserver", "azure"));
@@ -147,7 +143,7 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.ResourceProvider
         public void GetGetServiceOfExportableShouldReturnNullGivenSameTypeAsExportable()
         {
             //given
-            ExtensionServiceProvider provider = ExtensionServiceProvider.Create(typeof(FakeAzureServerDiscoveryProvider).SingleItemAsEnumerable());
+            RegisteredServiceProvider provider = new RegisteredServiceProvider().RegisterSingleService<IServerDiscoveryProvider>(new FakeAzureServerDiscoveryProvider());
 
             //when
             IServerDiscoveryProvider serverDiscoveryProvider = ExtensionUtils.GetService<IServerDiscoveryProvider>(provider, new ServerDefinition("sqlserver", "azure"));
