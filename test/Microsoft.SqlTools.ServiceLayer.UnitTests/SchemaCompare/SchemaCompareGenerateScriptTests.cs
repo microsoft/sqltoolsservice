@@ -4,7 +4,9 @@
 //
 
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using Microsoft.SqlServer.Dac;
 using Microsoft.SqlServer.Dac.Model;
 using Microsoft.SqlTools.SqlCore.DacFx.Contracts;
@@ -71,6 +73,46 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.SchemaCompare
             Assert.Catch(() => generateScript.Execute());
             StringAssert.Contains("[dbo].[Table1]", generateScript.ErrorMessage);
             StringAssert.Contains("AllowTableRecreation", generateScript.ErrorMessage);
+        }
+
+        [Test]
+        public void AddReasons_ListsErrorsAndValidationErrorsBeforeWarnings()
+        {
+            // A comparison with many tables can carry a possible-data-loss warning for each. They mustn't push
+            // out the validation error that says why the deployment plan couldn't be built.
+            string[] warnings = Enumerable.Range(1, 11)
+                .Select(i => $"The column [dbo].[Table{i}].[Notes] is being dropped, data loss could occur.")
+                .ToArray();
+            string validationError = "Error SQL71501: User: [AppUser] has an unresolved reference to Login [AppLogin].";
+
+            string result = SchemaCompareUtils.AddReasons(
+                "Generate script is not possible for this comparison result.",
+                new[] { "Cannot generate deployment plan due to an internal error." },
+                new[] { validationError },
+                warnings);
+
+            Assert.That(result.Split(Environment.NewLine), Is.EqualTo(new[]
+            {
+                "Generate script is not possible for this comparison result.",
+                "Cannot generate deployment plan due to an internal error.",
+                validationError,
+            }.Concat(warnings.Take(8))));
+        }
+
+        [Test]
+        public void AddReasons_DoesNotReadValidationErrorsOrWarningsWhenErrorsFillTheList()
+        {
+            string[] errors = Enumerable.Range(1, 10).Select(i => $"Error {i}").ToArray();
+
+            string result = SchemaCompareUtils.AddReasons("Publish failed.", errors, NotRead(), NotRead());
+
+            Assert.That(result.Split(Environment.NewLine), Is.EqualTo(new[] { "Publish failed." }.Concat(errors)));
+
+            static IEnumerable<string> NotRead()
+            {
+                Assert.Fail("Validating the models isn't needed when there's no room left for their errors");
+                yield break;
+            }
         }
 
         private string SaveDacpac(string name, string script)

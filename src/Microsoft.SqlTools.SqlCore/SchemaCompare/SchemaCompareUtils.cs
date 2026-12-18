@@ -41,12 +41,26 @@ namespace Microsoft.SqlTools.SqlCore.SchemaCompare
                 return message;
             }
 
-            IEnumerable<string> comparisonMessages = comparisonResult.GetErrors()
-                .Where(m => m.MessageType == DacMessageType.Error || m.MessageType == DacMessageType.Warning)
-                .Select(m => m.Message);
-            List<string> reasons = comparisonMessages
-                .Concat(GetValidationErrors(comparisonResult.SourceModel))
-                .Concat(GetValidationErrors(comparisonResult.TargetModel))
+            var comparisonMessages = comparisonResult.GetErrors().ToList();
+            return AddReasons(
+                message,
+                comparisonMessages.Where(m => m.MessageType == DacMessageType.Error).Select(m => m.Message),
+                Deferred(() => GetValidationErrors(comparisonResult.SourceModel))
+                    .Concat(Deferred(() => GetValidationErrors(comparisonResult.TargetModel))),
+                comparisonMessages.Where(m => m.MessageType == DacMessageType.Warning).Select(m => m.Message));
+        }
+
+        /// <summary>
+        /// Adds up to ten reasons to <paramref name="message"/>: errors first, then the models' validation errors,
+        /// which explain "Cannot generate deployment plan due to an internal error.", then warnings, such as possible
+        /// data loss on a table, which don't stop an operation on their own. A source is read only while there's room
+        /// for its reasons, so the models aren't validated when the errors already fill the list.
+        /// </summary>
+        internal static string AddReasons(string message, IEnumerable<string> errors, IEnumerable<string> validationErrors, IEnumerable<string> warnings)
+        {
+            List<string> reasons = errors
+                .Concat(validationErrors)
+                .Concat(warnings)
                 .Where(reason => !string.IsNullOrWhiteSpace(reason) && (message == null || !message.Contains(reason)))
                 .Distinct()
                 .Take(MaxAddedReasons)
@@ -55,6 +69,14 @@ namespace Microsoft.SqlTools.SqlCore.SchemaCompare
             return reasons.Count == 0
                 ? message
                 : string.Join(Environment.NewLine, new[] { message }.Concat(reasons).Where(line => !string.IsNullOrEmpty(line)));
+        }
+
+        private static IEnumerable<string> Deferred(Func<IEnumerable<string>> getReasons)
+        {
+            foreach (string reason in getReasons())
+            {
+                yield return reason;
+            }
         }
 
         /// <summary>
