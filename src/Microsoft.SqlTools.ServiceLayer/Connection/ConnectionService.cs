@@ -658,6 +658,7 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
 
                 ServerInfo serverInfo = ReadServerInfo(underlyingConnection);
                 response.ServerInfo = serverInfo;
+                connectionInfo.InitialServerInfo ??= serverInfo;
                 connectionInfo.IsCloud = serverInfo.IsCloud;
                 connectionInfo.MajorVersion = serverInfo.ServerMajorVersion;
                 connectionInfo.IsSqlDb = serverInfo.EngineEditionId == (int)DatabaseEngineEdition.SqlDatabase;
@@ -682,7 +683,11 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
         /// </summary>
         internal virtual ServerInfo ReadServerInfo(DbConnection connection)
         {
-            ReliableConnectionHelper.ServerInfo serverInfo = ReliableConnectionHelper.GetServerVersion(connection);
+            return MapServerInfo(ReliableConnectionHelper.GetServerVersion(connection));
+        }
+
+        private ServerInfo MapServerInfo(ReliableConnectionHelper.ServerInfo serverInfo)
+        {
             return new ServerInfo
             {
                 ServerMajorVersion = serverInfo.ServerMajorVersion,
@@ -834,7 +839,7 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
         {
             return async (parameters, cancellationToken) =>
             {
-                var (token, expiresOn) = await tokenFetcher(parameters.Resource).ConfigureAwait(continueOnCapturedContext: false);
+                var (token, expiresOn) = await tokenFetcher(parameters.Resource).WaitAsync(cancellationToken).ConfigureAwait(false);
                 if (connInfo != null)
                 {
                     // Capture resource URI because SMO doesn't provide that info with its callback
@@ -1792,12 +1797,11 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
             bool force = false,
             CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (TryFindConnection(ownerUri, out ConnectionInfo info))
             {
                 try
                 {
-                    info.ConnectionDetails.DatabaseName = newDatabaseName;
-
                     foreach (string key in info.AllConnectionTypes)
                     {
                         info.TryGetConnection(key, out DbConnection conn);
@@ -1806,22 +1810,26 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
                         {
                             if (info.IsCloud && force)
                             {
-                                conn.Close();
-                                conn.Dispose();
-                                info.RemoveConnection(key);
-
-                                string connectionString = BuildConnectionString(info.ConnectionDetails);
-
-                                // In RequestMfaTokenFromClient mode, fetch a fresh token asynchronously to avoid sync-over-async deadlocks.
-                                string azureToken = info.ConnectionDetails.AzureAccountToken;
-                                if (info.AzureTokenFetcher != null)
-                                {
-                                    azureToken = (await info.AzureTokenFetcher(info.AzureResourceUri)).token;
-                                }
-
+                                var details = info.ConnectionDetails.Clone();
+                                details.DatabaseName = newDatabaseName;
+                                string connectionString = BuildConnectionString(details);
+                                string azureToken = await info.GetAzureTokenAsync(cancellationToken);
                                 DbConnection connection = info.Factory.CreateSqlConnection(connectionString, azureToken);
-                                await OpenConnectionAsync(connection, cancellationToken);
-                                info.AddConnection(key, connection);
+                                try
+                                {
+                                    await OpenConnectionAsync(connection, cancellationToken);
+                                }
+                                catch
+                                {
+                                    connection.Dispose();
+                                    throw;
+                                }
+                                if (!info.ConnectionTypeToConnectionMap.TryUpdate(key, connection, conn))
+                                {
+                                    connection.Dispose();
+                                    throw new InvalidOperationException(SR.ConnectionServiceListDbErrorNotConnected(ownerUri));
+                                }
+                                conn.Dispose();
                             }
                             else
                             {
@@ -1830,6 +1838,7 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
                         }
                     }
 
+                    info.ConnectionDetails.DatabaseName = newDatabaseName;
                     ConnectionChangedParams parameters = new ConnectionChangedParams();
                     IConnectionSummary summary = info.ConnectionDetails;
                     parameters.Connection = summary.Clone();
@@ -1837,6 +1846,10 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
                     parameters.ServerInfo = await GetDatabaseContextServerInfoAsync(info, cancellationToken);
                     await ServiceHost.SendEvent(ConnectionChangedNotification.Type, parameters);
                     return true;
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
                 }
                 catch (Exception e)
                 {
@@ -1869,18 +1882,30 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
                     return null;
                 }
 
-                if (info.AzureTokenFetcher != null)
-                {
-                    details.AzureAccountToken = (await info.AzureTokenFetcher(info.AzureResourceUri)).token;
-                }
+                details.AzureAccountToken = await info.GetAzureTokenAsync(cancellationToken);
 
                 var builder = CreateConnectionStringBuilder(details);
                 builder.Enlist = false;
                 using (DbConnection connection = info.Factory.CreateSqlConnection(builder.ConnectionString, details.AzureAccountToken))
                 {
                     await OpenConnectionAsync(connection, cancellationToken);
-                    return ReadServerInfo(connection);
+                    var metadata = await ReliableConnectionHelper.ReadDatabaseContextAsync(connection, cancellationToken);
+                    // Host properties come from SMO at connect time. Switching databases only
+                    // needs to refresh the database-specific properties, not run SMO again.
+                    var initial = info.InitialServerInfo;
+                    if (initial != null && initial.MachineName == metadata.MachineName)
+                    {
+                        metadata.OsVersion = initial.OsVersion;
+                        metadata.CpuCount = initial.CpuCount;
+                        metadata.PhysicalMemoryInMB = initial.PhysicalMemoryInMB;
+                    }
+                    metadata.Options = new Dictionary<string, object>();
+                    return MapServerInfo(metadata);
                 }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception ex)
             {

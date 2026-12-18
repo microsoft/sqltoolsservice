@@ -170,6 +170,7 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
         /// Cancellation token sources for ongoing operations
         /// </summary>
         private readonly ConcurrentDictionary<string, CancellationTokenSource> activeCopyOperations = new ConcurrentDictionary<string, CancellationTokenSource>();
+        private const int RequestCancelledErrorCode = -32800;
 
         /// <summary>
         /// Per-ownerUri async locks for subset requests. This preserves request ordering and prevents
@@ -240,10 +241,7 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
             serviceHost.SetRequestHandler(SimpleExecuteRequest.Type, HandleSimpleExecuteRequest, true);
             serviceHost.SetRequestHandler(QueryExecutionOptionsRequest.Type, HandleQueryExecutionOptionsRequest, true);
             serviceHost.SetRequestHandler(CopyResultsRequest.Type, HandleCopyResultsRequest, true);
-            serviceHost.SetRequestHandler(CopyResults2Request.Type, HandleCopyResults2Request, true);
-            serviceHost.SetEventHandler(Copy2CancelEvent.Type, HandleCopy2CancelEvent, true);
-            serviceHost.SetRequestHandler(GridSelectionSummaryRequest.Type, HandleGridSelectionSummaryRequest, true);
-            serviceHost.SetEventHandler(GridSelectionSummaryCancelEvent.Type, HandleGridSelectionSummaryCancelEvent, true);
+            RegisterGridHandlers(serviceHost);
 
             // Register the file open update handler
             WorkspaceService<SqlToolsSettings>.Instance.RegisterTextDocCloseCallback(HandleDidCloseTextDocumentNotification);
@@ -1097,14 +1095,21 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
             await requestContext.SendResult(new CopyResultsRequestResult());
         }
 
+        internal void RegisterGridHandlers(IProtocolEndpoint endpoint)
+        {
+            endpoint.SetRequestHandler(CopyResults2Request.Type, HandleCopyResults2Request, true);
+            endpoint.SetRequestHandler(GridSelectionSummaryRequest.Type, HandleGridSelectionSummaryRequest, true);
+
+            // Cancellation must not wait for a parallel slot held by the operation being cancelled.
+            endpoint.SetEventHandler(Copy2CancelEvent.Type, HandleCopy2CancelEvent);
+            endpoint.SetEventHandler(GridSelectionSummaryCancelEvent.Type, HandleGridSelectionSummaryCancelEvent);
+        }
+
         internal async Task HandleCopyResults2Request(CopyResults2RequestParams requestParams, RequestContext<CopyResults2RequestResult> requestContext)
         {
             // At a given time only one copy operation can be active so we use a constant key
             var operationKey = "copy_results2";
-            CancelOngoingOperation(operationKey);
-
-            var cts = new CancellationTokenSource();
-            activeCopyOperations[operationKey] = cts;
+            using var cts = StartOperation(operationKey);
 
             try
             {
@@ -1150,9 +1155,9 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
                     Content = content
                 });
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException ex)
             {
-                // Operation was cancelled, do not send an error back to the client.
+                await requestContext.SendError(ex.Message, RequestCancelledErrorCode);
             }
             catch (Exception ex)
             {
@@ -1160,8 +1165,7 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
             }
             finally
             {
-                activeCopyOperations.TryRemove(operationKey, out _);
-                cts.Dispose();
+                activeCopyOperations.TryRemove(new KeyValuePair<string, CancellationTokenSource>(operationKey, cts));
             }
         }
 
@@ -1179,11 +1183,7 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
         {
             // Cancel any ongoing summary operation for this owner URI
             var operationKey = $"summary_{requestParams.OwnerUri}";
-            CancelOngoingOperation(operationKey);
-
-            // Create new cancellation token for this operation
-            var cts = new CancellationTokenSource();
-            activeCopyOperations[operationKey] = cts;
+            using var cts = StartOperation(operationKey);
 
             try
             {
@@ -1339,15 +1339,13 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
 
                 await requestContext.SendResult(response);
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException ex)
             {
-                // Operation was cancelled, don't send error
+                await requestContext.SendError(ex.Message, RequestCancelledErrorCode);
             }
             finally
             {
-                // Clean up the cancellation token
-                activeCopyOperations.TryRemove(operationKey, out _);
-                cts.Dispose();
+                activeCopyOperations.TryRemove(new KeyValuePair<string, CancellationTokenSource>(operationKey, cts));
             }
         }
 
@@ -1397,8 +1395,18 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
         }
 
         /// <summary>
-        /// Cancels an ongoing copy or summary operation if one exists.
+        /// Replaces any ongoing copy or summary operation without letting its cleanup remove the new one.
         /// </summary>
+        private CancellationTokenSource StartOperation(string operationKey)
+        {
+            var cts = new CancellationTokenSource();
+            while (!activeCopyOperations.TryAdd(operationKey, cts))
+            {
+                CancelOngoingOperation(operationKey);
+            }
+            return cts;
+        }
+
         private void CancelOngoingOperation(string operationKey)
         {
             if (activeCopyOperations.TryRemove(operationKey, out var existingCts))
@@ -1407,9 +1415,9 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
                 {
                     existingCts.Cancel();
                 }
-                catch
+                catch (ObjectDisposedException)
                 {
-                    // Ignore any exceptions during cancellation
+                    // The previous request finished between removal and cancellation.
                 }
             }
         }

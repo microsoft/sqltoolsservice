@@ -51,6 +51,7 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection.ReliableConnection
         private RetryPolicy _commandRetryPolicy;
         private Guid _azureSessionId;
         private DatabaseEngineEdition _engineEdition;
+        private bool _openingAsync;
 
         /// <summary>
         /// Initializes a new instance of the ReliableSqlConnection class with a given connection string
@@ -156,6 +157,19 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection.ReliableConnection
             }
 
             return _engineEdition;
+        }
+
+        private static async Task<DatabaseEngineEdition> GetEngineEditionAsync(DbConnection connection, CancellationToken token)
+        {
+            if (CachedServerInfo.Instance.TryGetEngineEdition(connection, out var edition) == DatabaseEngineEdition.Unknown)
+            {
+                using var command = connection.CreateCommand();
+                ReliableConnectionHelper.SetCommandTimeout(command);
+                command.CommandText = "SELECT SERVERPROPERTY('EngineEdition')";
+                edition = (DatabaseEngineEdition)(int)await command.ExecuteScalarAsync(token).ConfigureAwait(false);
+                CachedServerInfo.Instance.AddOrUpdateEngineEdition(connection, edition);
+            }
+            return edition;
         }
 
         /// <summary>
@@ -360,6 +374,25 @@ SET NUMERIC_ROUNDABORT OFF;";
             _underlyingConnection.ChangeDatabase(databaseName);
         }
 
+#if NETCOREAPP
+        public override async Task ChangeDatabaseAsync(string databaseName, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Validate.IsNotNullOrWhitespaceString(nameof(databaseName), databaseName);
+            using var builder = new SqlCommandBuilder();
+            using var command = _underlyingConnection.CreateCommand();
+            command.CommandText = "USE " + builder.QuoteIdentifier(databaseName);
+            try
+            {
+                await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (SqlException ex) when (cancellationToken.IsCancellationRequested)
+            {
+                throw new OperationCanceledException(ex.Message, ex, cancellationToken);
+            }
+        }
+#endif
+
         /// <summary>
         /// Opens a database connection with the settings specified by the ConnectionString
         /// property of the provider-specific Connection object.
@@ -390,13 +423,44 @@ SET NUMERIC_ROUNDABORT OFF;";
             // Check if retry policy was specified, if not, disable retries by executing the Open method using RetryPolicy.NoRetry.
             await _connectionRetryPolicy.ExecuteActionAsync(async ct =>
             {
-                if (_underlyingConnection.State != ConnectionState.Open)
-                {
-                    await _underlyingConnection.OpenAsync(ct).ConfigureAwait(false);
-                }
+                var edition = _underlyingConnection.State == ConnectionState.Open
+                    ? await GetEngineEditionAsync(_underlyingConnection, ct).ConfigureAwait(false)
+                    : await OpenUnderlyingConnectionAsync(ct).ConfigureAwait(false);
                 await SetLockAndCommandTimeoutAsync(_underlyingConnection, ct).ConfigureAwait(false);
-                await SetDefaultAnsiSettingsAsync(_underlyingConnection, IsSqlDwConnection(_underlyingConnection), ct).ConfigureAwait(false);
+                await SetDefaultAnsiSettingsAsync(_underlyingConnection, edition == DatabaseEngineEdition.SqlDataWarehouse, ct).ConfigureAwait(false);
             }, token).ConfigureAwait(false);
+        }
+
+        private async Task<DatabaseEngineEdition> OpenUnderlyingConnectionAsync(CancellationToken token)
+        {
+            // StateChange is synchronous, including when raised by SqlConnection.OpenAsync.
+            _openingAsync = true;
+            try
+            {
+                await _underlyingConnection.OpenAsync(token).ConfigureAwait(false);
+            }
+            finally
+            {
+                _openingAsync = false;
+            }
+
+            var edition = await GetEngineEditionAsync(_underlyingConnection, token).ConfigureAwait(false);
+            if (edition == DatabaseEngineEdition.SqlDataWarehouse || edition == DatabaseEngineEdition.SqlOnDemand)
+            {
+                return edition;
+            }
+
+            try
+            {
+                using var command = _underlyingConnection.CreateCommand();
+                command.CommandText = QueryAzureSessionId;
+                SetSessionId(await command.ExecuteScalarAsync(token).ConfigureAwait(false));
+            }
+            catch (SqlException ex) when (!token.IsCancellationRequested)
+            {
+                Logger.Error(Resources.UnableToRetrieveAzureSessionId + ex);
+            }
+            return edition;
         }
 
         /// <summary>
@@ -498,7 +562,10 @@ SET NUMERIC_ROUNDABORT OFF;";
             switch (e.CurrentState)
             {
                 case ConnectionState.Open:
-                    RetrieveSessionId();
+                    if (!_openingAsync)
+                    {
+                        RetrieveSessionId();
+                    }
                     break;
                 case ConnectionState.Broken:
                 case ConnectionState.Closed:
@@ -522,23 +589,21 @@ SET NUMERIC_ROUNDABORT OFF;";
                     if (!IsSqlDwConnection(connection) && !IsSqlOnDemandConnection(connection))
                     {
                         command.CommandText = QueryAzureSessionId;
-                        object result = command.ExecuteScalar();
-
-                        // Only returns a session id for SQL Azure
-                        if (DBNull.Value != result)
-                        {
-                            string sessionId = (string)command.ExecuteScalar();
-                            if (!Guid.TryParse(sessionId, out _azureSessionId))
-                            {
-                                Logger.Error(Resources.UnableToRetrieveAzureSessionId);
-                            }
-                        }
+                        SetSessionId(command.ExecuteScalar());
                     }
                 }
             }
             catch (Exception exception)
             {
                 Logger.Error(Resources.UnableToRetrieveAzureSessionId + exception.ToString());
+            }
+        }
+
+        private void SetSessionId(object result)
+        {
+            if (result != DBNull.Value && !Guid.TryParse(result as string, out _azureSessionId))
+            {
+                Logger.Error(Resources.UnableToRetrieveAzureSessionId);
             }
         }
 
@@ -707,7 +772,7 @@ SET NUMERIC_ROUNDABORT OFF;";
             if (command.Connection.State != ConnectionState.Open)
             {
                 SqlConnection.ClearPool(_underlyingConnection);
-                await command.Connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+                await OpenUnderlyingConnectionAsync(cancellationToken).ConfigureAwait(false);
             }
         }
 
@@ -766,7 +831,8 @@ SET NUMERIC_ROUNDABORT OFF;";
             Tuple<string, bool>[] sessionSettings = new Tuple<string, bool>[2];
 
             DbConnection connection = originalCommand.Connection;
-            if (IsSqlDwConnection(connection) || IsSqlOnDemandConnection(connection))
+            var edition = await GetEngineEditionAsync(connection, cancellationToken).ConfigureAwait(false);
+            if (edition == DatabaseEngineEdition.SqlDataWarehouse || edition == DatabaseEngineEdition.SqlOnDemand)
             {
                 sessionSettings[0] = Tuple.Create("ANSI_NULLS", true);
                 sessionSettings[1] = Tuple.Create("QUOTED_IDENTIFIER", true);

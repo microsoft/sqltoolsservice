@@ -8,6 +8,7 @@
 using System;
 using System.Data;
 using System.Data.Common;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Data.SqlClient;
 using Microsoft.SqlTools.Hosting.Protocol;
@@ -216,6 +217,14 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Connection
         public async Task ChangeConnectionDatabaseContextAsyncAwaitsTokenFetcherAndOpensAsync()
         {
             var metadataConnection = CreateMetadataConnection();
+            using var result = new DataTable();
+            for (int i = 0; i < 9; i++)
+            {
+                result.Columns.Add("Column" + i, typeof(object));
+            }
+            result.Rows.Add(5, "16.0.1000.0", "RTM", "SQL Azure", "machine", "server", 1, "Premium", "P2");
+            SetupAsyncReader(metadataConnection, result);
+            info.InitialServerInfo = new ServerInfo { MachineName = "machine", CpuCount = 4 };
             info.ConnectionDetails.AuthenticationType = "AzureMFA";
             info.ConnectionDetails.AzureAccountToken = "old-token";
             info.AzureResourceUri = "https://database.windows.net/";
@@ -235,8 +244,47 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Connection
 
             Assert.That(changed, Is.True);
             Assert.That(notification.ServerInfo.DatabaseServiceTier, Is.EqualTo("Premium"));
+            Assert.That(notification.ServerInfo.CpuCount, Is.EqualTo(4));
+            serviceMock.Verify(value => value.ReadServerInfo(It.IsAny<DbConnection>()), Times.Never());
             metadataConnection.Verify(connection => connection.OpenAsync(It.IsAny<System.Threading.CancellationToken>()), Times.Once());
             metadataConnection.Verify(connection => connection.Open(), Times.Never());
+        }
+
+        [TestCase(null)]
+        [TestCase("stale")]
+        public async Task ListDatabasesAsyncUsesFreshTokenOnClonedDetails(string originalToken)
+        {
+            info.ConnectionDetails.AzureAccountToken = originalToken;
+            info.ConnectionDetails.AuthenticationType = "AzureMFA";
+            info.AzureResourceUri = "https://database.windows.net/";
+            var fetch = new TaskCompletionSource<(string, DateTimeOffset)>(TaskCreationOptions.RunContinuationsAsynchronously);
+            info.AzureTokenFetcher = resource =>
+            {
+                Assert.That(resource, Is.EqualTo(info.AzureResourceUri));
+                return fetch.Task;
+            };
+            using var result = new DataTable();
+            result.Columns.Add("name");
+            result.Rows.Add("master");
+            var listingConnection = CreateMetadataConnection();
+            SetupAsyncReader(listingConnection, result);
+            factory.Setup(f => f.CreateSqlConnection(It.IsAny<string>(), "fresh", null)).Returns(listingConnection.Object);
+
+            var listing = service.ListDatabasesAsync(new ListDatabasesParams { OwnerUri = info.OwnerUri });
+            Assert.That(listing.IsCompleted, Is.False);
+            fetch.SetResult(("fresh", DateTimeOffset.UtcNow.AddHours(1)));
+
+            Assert.That((await listing).DatabaseNames, Is.EqualTo(new[] { "master" }));
+            Assert.That(info.ConnectionDetails.AzureAccountToken, Is.EqualTo(originalToken));
+        }
+
+        private static void SetupAsyncReader(Mock<DbConnection> connection, DataTable result)
+        {
+            var command = new Mock<DbCommand>();
+            command.Protected().Setup<Task<DbDataReader>>("ExecuteDbDataReaderAsync",
+                ItExpr.IsAny<CommandBehavior>(), ItExpr.IsAny<CancellationToken>())
+                .ReturnsAsync(result.CreateDataReader());
+            connection.Protected().Setup<DbCommand>("CreateDbCommand").Returns(command.Object);
         }
 
         private static Mock<DbConnection> CreateMetadataConnection()

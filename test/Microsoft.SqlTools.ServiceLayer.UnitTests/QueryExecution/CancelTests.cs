@@ -19,14 +19,52 @@ using Microsoft.SqlTools.ServiceLayer.QueryExecution.Contracts.ExecuteRequests;
 using Microsoft.SqlTools.ServiceLayer.SqlContext;
 using Microsoft.SqlTools.ServiceLayer.Test.Common;
 using Microsoft.SqlTools.ServiceLayer.Test.Common.RequestContextMocking;
+using Microsoft.SqlTools.ServiceLayer.UnitTests.Utility;
 using Microsoft.SqlTools.LanguageService.Workspace;
 using Moq;
+using Moq.Protected;
 using NUnit.Framework;
 
 namespace Microsoft.SqlTools.ServiceLayer.UnitTests.QueryExecution
 {
     public class CancelTests
     {
+        [Test]
+        public async Task CopyCancellationSendsOneTerminalResponse()
+        {
+            var workspace = Common.GetPrimedWorkspaceService(Constants.StandardQuery);
+            using var service = Common.GetPrimedExecutionService(Common.StandardTestDataSet, true, false, false, workspace, out var storage);
+            var execute = new ExecuteDocumentSelectionParams { QuerySelection = Common.WholeDocument, OwnerUri = Constants.OwnerUri };
+            await service.HandleExecuteRequest(execute, RequestContextMocks.Create<ExecuteRequestResult>(null).Object);
+            await service.WorkTask;
+            var query = service.ActiveQueries[Constants.OwnerUri];
+            await query.ExecutionTask;
+            var selection = new[] { new TableSelectionRange { FromRow = 0, ToRow = 1, FromColumn = 0, ToColumn = 0 } };
+
+            // CopyTextBuilder reads subsets through the singleton.
+            QueryExecutionService.Instance.ActiveQueries[Constants.OwnerUri] = query;
+            try
+            {
+                var files = MemoryFileSystem.GetFileStreamFactory(storage);
+                Mock.Get(service.BufferFileStreamFactory).Setup(f => f.GetReader(It.IsAny<string>()))
+                    .Callback(() => service.HandleCopy2CancelEvent(new Copy2CancelEventParams(), null))
+                    .Returns<string>(files.GetReader);
+                var copyResponse = new EventFlowValidator<CopyResults2RequestResult>()
+                    .AddSimpleErrorValidation((_, code) => Assert.That(code, Is.EqualTo(-32800))).Complete();
+                await service.HandleCopyResults2Request(new CopyResults2RequestParams
+                {
+                    OwnerUri = Constants.OwnerUri,
+                    Selections = selection,
+                    CopyType = CopyType.Text
+                }, copyResponse.Object);
+                copyResponse.Validate();
+            }
+            finally
+            {
+                QueryExecutionService.Instance.ActiveQueries.TryRemove(Constants.OwnerUri, out _);
+            }
+        }
+
         [Test]
         public async Task CancelInProgressQueryTest()
         {
@@ -140,6 +178,24 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.QueryExecution
             Assert.AreEqual(true, query.HasCancelled);
             Assert.AreEqual(false, query.HasExecuted);
             Assert.AreEqual("Error Occured", errorMessage);
+        }
+
+        [Test]
+        public void ProviderExceptionAfterBatchCancellationIsNotABatchError()
+        {
+            using var cts = new CancellationTokenSource();
+            var connection = new Mock<DbConnection>();
+            connection.SetupGet(c => c.State).Returns(ConnectionState.Open);
+            var command = new Mock<DbCommand>();
+            connection.Protected().Setup<DbCommand>("CreateDbCommand").Returns(command.Object);
+            command.Protected().Setup<Task<DbDataReader>>("ExecuteDbDataReaderAsync",
+                ItExpr.IsAny<CommandBehavior>(), ItExpr.IsAny<CancellationToken>())
+                .Callback(() => cts.Cancel())
+                .ThrowsAsync(new TestDbException());
+            var batch = new Batch(Constants.StandardQuery, Common.SubsectionDocument, Common.Ordinal, MemoryFileSystem.GetFileStreamFactory());
+
+            Assert.ThrowsAsync<OperationCanceledException>(() => batch.Execute(connection.Object, cts.Token));
+            Assert.That(batch.HasError, Is.False);
         }
 
         [Test]

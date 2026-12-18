@@ -292,11 +292,8 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection.ReliableConnection
                 }
                 catch (Exception ex)
                 {
-                    // Do not retry if the caller cancelled the operation (e.g. SqlClient throws SqlException on cancel).
-                    if (token.IsCancellationRequested)
-                    {
-                        throw;
-                    }
+                    // SqlClient can report cancellation as a provider exception.
+                    token.ThrowIfCancellationRequested();
 
                     retryState.LastError = ex;
 

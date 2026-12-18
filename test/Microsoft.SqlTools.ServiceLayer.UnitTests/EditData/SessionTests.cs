@@ -1217,7 +1217,7 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.EditData
             DbConnection conn = new TestSqlConnection(null);
 
             // ... Add a mock commands for fun
-            var edit = new Mock<RowEditBase>();
+            var edit = new Mock<RowEditBase> { CallBase = true };
             edit.Setup(e => e.GetCommand(It.IsAny<DbConnection>())).Returns<DbConnection>(dbc => dbc.CreateCommand());
             s.EditCache[0] = edit.Object;
 
@@ -1260,7 +1260,7 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.EditData
             DbConnection conn = new TestSqlConnection(null);
 
             // ... Add a mock edit that will explode on generating a command
-            var edit = new Mock<RowEditBase>();
+            var edit = new Mock<RowEditBase> { CallBase = true };
             edit.Setup(e => e.GetCommand(It.IsAny<DbConnection>())).Throws<Exception>();
             s.EditCache[0] = edit.Object;
 
@@ -1294,13 +1294,49 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.EditData
         }
 
         [Test]
+        public async Task CancelWhileOpeningConnectionDoesNotExecuteEdits([Values] bool close)
+        {
+            EditSession session = await GetBasicSession();
+            var edit = new Mock<RowEditBase> { CallBase = true };
+            session.EditCache[0] = edit.Object;
+            var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var pending = new TaskCompletionSource<DbConnection>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Exception failure = null;
+            session.StartCommit(() =>
+            {
+                started.SetResult(true);
+                return pending.Task;
+            }, () => Task.CompletedTask, ex =>
+            {
+                failure = ex;
+                return Task.CompletedTask;
+            });
+
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            if (close)
+            {
+                session.Close();
+            }
+            else
+            {
+                session.CancelCommit();
+            }
+            await session.CommitTask.WaitAsync(TimeSpan.FromSeconds(5));
+            using var connection = new TestSqlConnection();
+            pending.SetResult(connection);
+            Assert.That(failure, Is.InstanceOf<OperationCanceledException>());
+            Assert.That(session.EditCache, Is.Not.Empty);
+            edit.Verify(e => e.GetCommand(It.IsAny<DbConnection>()), Times.Never);
+        }
+
+        [Test]
         public async Task CommitEditsCanBeCancelledViaCancelCommit()
         {
             EditSession s = await GetBasicSession();
             DbConnection conn = new TestSqlConnection(null);
             var executionStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-            var edit = new Mock<RowEditBase>();
+            var edit = new Mock<RowEditBase> { CallBase = true };
             edit.Setup(e => e.GetCommand(It.IsAny<DbConnection>()))
                 .Returns(() => new CancellableEditDbCommand(conn, executionStarted));
             s.EditCache[0] = edit.Object;

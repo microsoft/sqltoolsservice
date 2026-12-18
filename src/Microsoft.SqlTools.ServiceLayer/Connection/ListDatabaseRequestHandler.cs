@@ -115,6 +115,7 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
         {
             ListDatabasesResponse response = new ListDatabasesResponse();
             ConnectionDetails connectionDetails = connectionInfo.ConnectionDetails.Clone();
+            connectionDetails.AzureAccountToken = await connectionInfo.GetAzureTokenAsync(cancellationToken);
             var databasesToTry = new List<string>() { CommonConstants.MasterDatabaseName };
             if (connectionDetails.DatabaseName != CommonConstants.MasterDatabaseName)
             {

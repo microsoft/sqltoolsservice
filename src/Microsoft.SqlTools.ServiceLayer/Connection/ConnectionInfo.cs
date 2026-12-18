@@ -10,6 +10,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Data.Common;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.SqlServer.Management.Common;
 using Microsoft.SqlTools.LanguageService.Connection.Contracts;
@@ -90,6 +91,17 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
         /// so SMO can request a fresh token for the correct resource later. Set with the first AccessTokenCallback invocation.
         /// </summary>
         public string AzureResourceUri { get; set; }
+
+        internal async Task<string> GetAzureTokenAsync(CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var fetcher = AzureTokenFetcher;
+            return fetcher == null
+                ? ConnectionDetails.AzureAccountToken
+                : (await fetcher(AzureResourceUri).WaitAsync(cancellationToken)).token;
+        }
+
+        internal Contracts.ServerInfo InitialServerInfo { get; set; }
 
         /// <summary>
         /// Returns the connection Engine Edition

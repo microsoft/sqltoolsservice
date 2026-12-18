@@ -73,6 +73,22 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Connection
         }
 
         [Test]
+        public void ExecuteActionAsyncConvertsProviderFailureAfterCancellation()
+        {
+            using var cts = new CancellationTokenSource();
+            var policy = RetryPolicyFactory.CreateNoRetryPolicy();
+            Task operation = policy.ExecuteActionAsync(_ =>
+            {
+                cts.Cancel();
+                return Task.FromException(new TestDbException());
+            }, cts.Token);
+
+            var error = Assert.ThrowsAsync<OperationCanceledException>(() => operation);
+            Assert.That(error.CancellationToken, Is.EqualTo(cts.Token));
+            Assert.That(operation.IsCanceled, Is.True);
+        }
+
+        [Test]
         public void ExecuteActionAsyncCancelsDuringRetryDelay()
         {
             var policy = new RetryPolicy.ProgressiveRetryPolicy(

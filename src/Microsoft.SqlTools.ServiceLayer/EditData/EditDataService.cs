@@ -7,7 +7,6 @@
 
 using System;
 using System.Collections.Concurrent;
-using System.Data.Common;
 using System.Threading.Tasks;
 using Microsoft.SqlTools.Hosting.Protocol;
 using Microsoft.SqlTools.Hosting.Protocol.Contracts;
@@ -164,7 +163,7 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData
                 throw new Exception(SR.EditDataSessionNotFound);
             }
 
-            editSession.CancelCommit();
+            editSession.Close();
 
             // Everything was successful, return success
             await requestContext.SendResult(new EditDisposeResult());
@@ -294,10 +293,9 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData
                 // Get the editSession
                 EditSession editSession = GetActiveSessionOrThrow(commitParams.OwnerUri);
 
-                // Get a connection for doing the committing
-                DbConnection conn = await connectionService.GetOrOpenConnection(commitParams.OwnerUri,
-                    ConnectionType.Edit);
-                editSession.CommitEdits(conn, successHandler, failureHandler);
+                editSession.StartCommit(
+                    () => connectionService.GetOrOpenConnection(commitParams.OwnerUri, ConnectionType.Edit),
+                    successHandler, failureHandler);
             }
             catch (Exception e)
             {

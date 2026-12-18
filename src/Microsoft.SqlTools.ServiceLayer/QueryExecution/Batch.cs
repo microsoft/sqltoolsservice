@@ -355,6 +355,11 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
                 {
                     await ExecuteOnce(conn, cancellationToken);
                 }
+                catch (DbException dbe) when (cancellationToken.IsCancellationRequested)
+                {
+                    // Batches use the underlying SqlCommand directly, bypassing the retry policy.
+                    throw new OperationCanceledException(dbe.Message, dbe, cancellationToken);
+                }
                 catch (DbException dbe)
                 {
                     HasError = true;
@@ -507,7 +512,7 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
 
                         } while (await reader.NextResultAsync(commandToken));
 
-                        // If there were no messages, for whatever reason (NO COUNT set, messages 
+                        // If there were no messages, for whatever reason (NO COUNT set, messages
                         // were emitted, records returned), output a "successful" message
                         if (!messagesSent)
                         {

@@ -11,6 +11,7 @@ using System.Data;
 using System.Data.Common;
 using Microsoft.Data.SqlClient;
 using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.SqlTools.ServiceLayer.Connection;
 using Microsoft.SqlTools.ServiceLayer.Connection.Contracts;
 using Microsoft.SqlTools.ServiceLayer.Connection.ReliableConnection;
@@ -273,6 +274,20 @@ namespace Microsoft.SqlTools.ServiceLayer.IntegrationTests.Connection
 
             ReliableSqlConnection connection = new ReliableSqlConnection(csb.ConnectionString, connectionRetryPolicy, commandRetryPolicy, null);
             return connection;
+        }
+
+        [Test]
+        public async Task ChangeDatabaseAsyncSwitchesAnOpenConnectionAndHonorsCancellation()
+        {
+            using var connection = CreateTestConnection();
+            await connection.OpenAsync();
+            string target = connection.Database == "master" ? "tempdb" : "master";
+            await connection.ChangeDatabaseAsync(target);
+            Assert.That(connection.Database, Is.EqualTo(target));
+
+            Assert.CatchAsync<OperationCanceledException>(() =>
+                connection.ChangeDatabaseAsync("model", new CancellationToken(true)));
+            Assert.That(connection.Database, Is.EqualTo(target));
         }
 
         /// <summary>
