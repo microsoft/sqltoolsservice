@@ -1003,7 +1003,10 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
             }
 
             DbConnection connection;
-            await connectionInfo.DatabaseContextGate.WaitAsync(cancellationToken);
+            bool useDefault = connectionType == ConnectionType.Default
+                || (connectionInfo.ConnectionDetails != null && IsDedicatedAdminConnection(connectionInfo.ConnectionDetails));
+            var gate = useDefault ? connectionInfo.DefaultConnectionGate : connectionInfo.SecondaryConnectionGate;
+            await gate.WaitAsync(cancellationToken);
             try
             {
                 if (!OwnerToConnectionMap.TryGetValue(ownerUri, out var current) || current != connectionInfo)
@@ -1018,8 +1021,7 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
 
                 // Dedicated administrator connections can only use the default session.
                 connection = primary;
-                if (connectionType != ConnectionType.Default && !IsDedicatedAdminConnection(connectionInfo.ConnectionDetails)
-                    && !connectionInfo.TryGetConnection(connectionType, out connection))
+                if (!useDefault && !connectionInfo.TryGetConnection(connectionType, out connection))
                 {
                     connection = await TryOpenConnectionForConnectionType(ownerUri, connectionType, alwaysPersistSecurity, connectionInfo, cancellationToken);
                 }
@@ -1043,7 +1045,7 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
             }
             finally
             {
-                connectionInfo.DatabaseContextGate.Release();
+                gate.Release();
             }
 
             // The primary session may need to COMMIT or ROLLBACK to unblock this write.
@@ -1860,7 +1862,7 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
             }
             finally
             {
-                info.DatabaseContextGate.Release();
+                info.ExitDatabaseContext();
             }
         }
 
@@ -1885,13 +1887,13 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
             {
                 try
                 {
-                    await info.DatabaseContextGate.WaitAsync(cancellationToken);
+                    await info.EnterDatabaseContextAsync(cancellationToken);
                 }
                 catch (OperationCanceledException) when (queryConnection != null && cancellationToken.IsCancellationRequested)
                 {
                     // USE may already have changed the primary. Queue local recovery behind any
                     // ongoing open, without keeping the cancelled query busy waiting for that I/O.
-                    Task gate = info.DatabaseContextGate.WaitAsync();
+                    Task gate = info.EnterDatabaseContextAsync(CancellationToken.None);
                     if (gate.IsCompletedSuccessfully)
                     {
                         await ReconcileAfterGateAsync(info, gate);
@@ -1986,7 +1988,7 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
                 }
                 finally
                 {
-                    info.DatabaseContextGate.Release();
+                    info.ExitDatabaseContext();
                 }
             }
             return false;

@@ -258,6 +258,9 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Connection
             try
             {
                 edit.Verify(c => c.OpenAsync(It.IsAny<CancellationToken>()), Times.Once);
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                var primary = await service.GetOrOpenConnection(info.OwnerUri, ConnectionType.Default, false, timeout.Token);
+                Assert.That(primary, Is.SameAs(defaultConnection.Object));
                 var cleanup = service.UpdateDatabaseContextAfterQueryAsync(info, NewDatabase, cts.Token);
                 Assert.That(cleanup.IsCompleted, Is.False);
                 cts.Cancel();
@@ -275,8 +278,8 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Connection
             }
 
             Assert.That(await opening.WaitAsync(TimeSpan.FromSeconds(5)), Is.SameAs(edit.Object));
-            Assert.That(await info.DatabaseContextGate.WaitAsync(TimeSpan.FromSeconds(5)), Is.True);
-            info.DatabaseContextGate.Release();
+            Assert.That(await info.SecondaryConnectionGate.WaitAsync(TimeSpan.FromSeconds(5)), Is.True);
+            info.SecondaryConnectionGate.Release();
             Assert.That(info.HasConnectionType(ConnectionType.Edit), Is.True);
             if (replaceOwner)
             {
@@ -363,8 +366,11 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Connection
                 Assert.That(info.HasConnectionType(ConnectionType.Edit), Is.False);
                 using var cts = new CancellationTokenSource();
                 Task<DbConnection> cancelled = service.GetOrOpenConnection(info.OwnerUri, ConnectionType.Edit, true, cts.Token);
+                Task<DbConnection> primary = service.GetOrOpenConnection(info.OwnerUri, ConnectionType.Default, false, cts.Token);
+                Assert.That(primary.IsCompleted, Is.False);
                 cts.Cancel();
                 Assert.CatchAsync<OperationCanceledException>(() => cancelled.WaitAsync(TimeSpan.FromSeconds(5)));
+                Assert.CatchAsync<OperationCanceledException>(() => primary.WaitAsync(TimeSpan.FromSeconds(5)));
             }
             finally
             {

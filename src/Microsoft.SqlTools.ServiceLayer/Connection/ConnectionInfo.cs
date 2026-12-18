@@ -54,8 +54,29 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
         internal readonly ConcurrentDictionary<string, DbConnection> ConnectionTypeToConnectionMap =
             new ConcurrentDictionary<string, DbConnection>();
 
-        // A database switch must see every connection opened with the previous database details.
-        internal SemaphoreSlim DatabaseContextGate { get; } = new(1, 1);
+        internal SemaphoreSlim DefaultConnectionGate { get; } = new(1, 1);
+        internal SemaphoreSlim SecondaryConnectionGate { get; } = new(1, 1);
+
+        internal async Task EnterDatabaseContextAsync(CancellationToken cancellationToken)
+        {
+            // Wait for secondary opens first so an independent primary can still release SQL locks.
+            await SecondaryConnectionGate.WaitAsync(cancellationToken);
+            try
+            {
+                await DefaultConnectionGate.WaitAsync(cancellationToken);
+            }
+            catch
+            {
+                SecondaryConnectionGate.Release();
+                throw;
+            }
+        }
+
+        internal void ExitDatabaseContext()
+        {
+            DefaultConnectionGate.Release();
+            SecondaryConnectionGate.Release();
+        }
 
         // The gate protects acquisition and eviction, but the write can finish concurrently
         // with eviction. Whichever side releases the lease second owns disposal.
