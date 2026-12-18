@@ -2448,19 +2448,21 @@ END
         [Test]
         public void ResolveUnqualifiedColumnName_PicksTheColumnTheFileDefinesOrReferences()
         {
-            string dir = Path.GetTempPath();
+            string dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
             string aFile = Path.Combine(dir, "a.sql");
             string bFile = Path.Combine(dir, "b.sql");
             string getAFile = Path.Combine(dir, "getA.sql");
             string copyFile = Path.Combine(dir, "copyAToB.sql");
+            string childFile = Path.Combine(dir, "child.sql");
 
             using var model = new TSqlModel(SqlServerVersion.Sql160, new TSqlModelOptions());
-            model.AddOrUpdateObjects("CREATE TABLE dbo.a (id INT NOT NULL, description NVARCHAR(50) NULL);", aFile, new TSqlObjectOptions());
+            model.AddOrUpdateObjects("CREATE TABLE dbo.a (id INT NOT NULL PRIMARY KEY, description NVARCHAR(50) NULL);", aFile, new TSqlObjectOptions());
             model.AddOrUpdateObjects("CREATE TABLE dbo.b (id INT NOT NULL, description NVARCHAR(50) NULL);", bFile, new TSqlObjectOptions());
             model.AddOrUpdateObjects("CREATE PROCEDURE dbo.getA AS SELECT id, description FROM dbo.a;", getAFile, new TSqlObjectOptions());
             model.AddOrUpdateObjects(
                 "CREATE PROCEDURE dbo.copyAToB AS INSERT dbo.b (id, description) SELECT id, description FROM dbo.a;",
                 copyFile, new TSqlObjectOptions());
+            model.AddOrUpdateObjects("CREATE TABLE dbo.child (id INT NOT NULL, aId INT NULL REFERENCES dbo.a (id));", childFile, new TSqlObjectOptions());
             var provider = new TSqlModelMetadataProvider(model, "Main");
 
             Assert.That(provider.ResolveUnqualifiedColumnName("description", aFile, out bool ambiguous), Is.EqualTo("dbo.a.description"));
@@ -2472,6 +2474,13 @@ END
 
             // copyAToB references both columns, so the name alone can't say which one is meant.
             Assert.That(provider.ResolveUnqualifiedColumnName("description", copyFile, out ambiguous), Is.Null);
+            Assert.That(ambiguous, Is.True);
+
+            // child.sql defines child.id and its foreign key references a.id, so "id" there could
+            // be either column.
+            Assert.That(provider.ResolveUnqualifiedColumnName("id", aFile, out ambiguous), Is.EqualTo("dbo.a.id"));
+            Assert.That(ambiguous, Is.False);
+            Assert.That(provider.ResolveUnqualifiedColumnName("id", childFile, out ambiguous), Is.Null);
             Assert.That(ambiguous, Is.True);
         }
 

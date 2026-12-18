@@ -626,9 +626,10 @@ namespace Microsoft.SqlTools.SqlCore.IntelliSense
         /// <para>
         /// Several tables can have a column with the same name, and an unqualified lookup would
         /// match all of them. The column is chosen in this order: the only table column with that
-        /// name in the model; the only one defined in <paramref name="filePath"/> (the cursor is on a
-        /// <c>CREATE TABLE</c> column); the only one referenced by an object defined in
-        /// <paramref name="filePath"/> (the cursor is in a query on that table).
+        /// name in the model; the only one defined in <paramref name="filePath"/>, when the file
+        /// references no other (the cursor is on a <c>CREATE TABLE</c> column); the only one
+        /// referenced by an object defined in <paramref name="filePath"/>, when the file defines
+        /// none (the cursor is in a query on that table).
         /// </para>
         /// </summary>
         /// <param name="columnName">The unqualified column name.</param>
@@ -655,16 +656,22 @@ namespace Microsoft.SqlTools.SqlCore.IntelliSense
 
             if (candidates.Count > 1)
             {
-                List<TSqlObject> narrowed = candidates
+                List<TSqlObject> defined = candidates
                     .Where(c => IsSameFile(GetColumnSourceFile(c), filePath))
                     .ToList();
-                if (narrowed.Count != 1)
-                {
-                    narrowed = candidates
-                        .Where(c => c.GetReferencing(DacQueryScopes.All)
-                            .Any(dep => IsSameFile(dep.GetSourceInformation()?.SourceName, filePath)))
-                        .ToList();
-                }
+                List<TSqlObject> referencedElsewhere = candidates
+                    .Except(defined)
+                    .Where(c => c.GetReferencing(DacQueryScopes.All)
+                        .Any(dep => IsSameFile(dep.GetSourceInformation()?.SourceName, filePath)))
+                    .ToList();
+
+                // A file that defines one of the columns and also references another one (e.g. a
+                // foreign key to a same-named column) doesn't say which one the cursor is on.
+                List<TSqlObject> narrowed = defined.Count == 1 && referencedElsewhere.Count == 0
+                    ? defined
+                    : defined.Count == 0 && referencedElsewhere.Count == 1
+                        ? referencedElsewhere
+                        : new List<TSqlObject>();
 
                 if (narrowed.Count != 1)
                 {
