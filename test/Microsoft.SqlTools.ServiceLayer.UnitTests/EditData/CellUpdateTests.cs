@@ -8,6 +8,7 @@
 using System;
 using System.Collections.Generic;
 using System.Data.Common;
+using System.Globalization;
 using Microsoft.SqlTools.ServiceLayer.EditData.Contracts;
 using Microsoft.SqlTools.ServiceLayer.EditData.UpdateManagement;
 using Microsoft.SqlTools.ServiceLayer.QueryExecution.Contracts;
@@ -185,6 +186,52 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.EditData
             // Then: It should throw an exception
             DbColumnWrapper col = GetWrapper<TimeSpan>("time");
             Assert.Throws<InvalidOperationException>(() => new CellUpdate(col, value));
+        }
+
+        [TestCase("ar-SA")]
+        [TestCase("th-TH")]
+        [TestCase("fa-IR")]
+        [TestCase("fi-FI")]
+        [TestCase("de-DE")]
+        [TestCase("en-US")]
+        public void DateInTheResultGridFormatIsReadInTheGregorianCalendar(string cultureName)
+        {
+            // The grid shows dates as yyyy-MM-dd HH:mm:ss.fff in the Gregorian calendar whatever the
+            // OS culture (vscode-mssql#23109), so an edited value in that form must be read the same way.
+            CultureInfo original = CultureInfo.CurrentCulture;
+            try
+            {
+                CultureInfo.CurrentCulture = new CultureInfo(cultureName);
+
+                CellUpdate dateTimeUpdate = new CellUpdate(GetWrapper<DateTime>("datetime2"), "2026-12-18 13:05:23.123");
+                Assert.AreEqual(new DateTime(2026, 12, 18, 13, 5, 23, 123), dateTimeUpdate.Value);
+                StringAssert.Contains("2026", dateTimeUpdate.ValueAsString, "The edited value is shown in the Gregorian calendar");
+
+                CellUpdate offsetUpdate = new CellUpdate(GetWrapper<DateTimeOffset>("datetimeoffset"), "2026-12-18 13:05:23 +01:00");
+                Assert.AreEqual(new DateTimeOffset(2026, 12, 18, 13, 5, 23, TimeSpan.FromHours(1)), offsetUpdate.Value);
+                StringAssert.Contains("2026", offsetUpdate.ValueAsString, "The edited value is shown in the Gregorian calendar");
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = original;
+            }
+        }
+
+        [Test]
+        public void DateInAnotherFormatIsStillReadWithTheCurrentCulture()
+        {
+            CultureInfo original = CultureInfo.CurrentCulture;
+            try
+            {
+                // Day first, as de-DE writes it; the invariant culture would read this as January 2
+                CultureInfo.CurrentCulture = new CultureInfo("de-DE");
+                CellUpdate update = new CellUpdate(GetWrapper<DateTime>("datetime2"), "01.02.2026");
+                Assert.AreEqual(new DateTime(2026, 2, 1), update.Value);
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = original;
+            }
         }
 
         /// <summary>

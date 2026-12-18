@@ -67,8 +67,8 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData.UpdateManagement
                 }
                 else if (columnType == typeof(DateTimeOffset))
                 {
-                    Value = DateTimeOffset.Parse(valueAsString, CultureInfo.CurrentCulture);
-                    ValueAsString = Value.ToString();
+                    Value = DateTimeOffset.Parse(valueAsString, GetDateFormatProvider(valueAsString));
+                    ValueAsString = FormatDateValue((DateTimeOffset)Value);
                 }
                 else if (columnType == typeof(bool))
                 {
@@ -80,9 +80,10 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData.UpdateManagement
                     // Attempt to go straight to the destination type, if we know what it is, otherwise
                     // leave it as a string
                     Value = columnType != null
-                        ? Convert.ChangeType(valueAsString, columnType, CultureInfo.CurrentCulture)
+                        ? Convert.ChangeType(valueAsString, columnType,
+                            columnType == typeof(DateTime) ? GetDateFormatProvider(valueAsString) : CultureInfo.CurrentCulture)
                         : valueAsString;
-                    ValueAsString = Value.ToString();
+                    ValueAsString = Value is DateTime dateTime ? FormatDateValue(dateTime) : Value.ToString();
                 }
             }
             catch (FormatException fe)
@@ -93,6 +94,29 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData.UpdateManagement
                 throw new FormatException(SR.EditDataInvalidFormat(column.ColumnName, ToSqlScript.FormatColumnType(column)), fe);
             }
         }
+
+        /// <summary>
+        /// The results grid shows dates as yyyy-MM-dd in the Gregorian calendar whatever the OS culture,
+        /// so a value in that form is read with the invariant culture. Otherwise the OS culture's
+        /// calendar (e.g. Thai Buddhist for th-TH) would read 2026 as a year in that calendar. Values
+        /// in any other form are read with the current culture, as before.
+        /// </summary>
+        private static IFormatProvider GetDateFormatProvider(string valueAsString)
+        {
+            ReadOnlySpan<char> value = valueAsString.AsSpan().TrimStart();
+            bool startsWithYear = value.Length > 4 && char.IsAsciiDigit(value[0]) && char.IsAsciiDigit(value[1])
+                && char.IsAsciiDigit(value[2]) && char.IsAsciiDigit(value[3]) && value[4] == '-';
+            return startsWithYear ? CultureInfo.InvariantCulture : CultureInfo.CurrentCulture;
+        }
+
+        /// <summary>
+        /// Shows an edited date in the Gregorian calendar, like the rest of the grid. Cultures that
+        /// already use the Gregorian calendar keep their usual format.
+        /// </summary>
+        private static string FormatDateValue(IFormattable value) =>
+            CultureInfo.CurrentCulture.Calendar is GregorianCalendar
+                ? value.ToString(null, CultureInfo.CurrentCulture)
+                : value.ToString(null, CultureInfo.InvariantCulture);
 
         #region Properties
 
