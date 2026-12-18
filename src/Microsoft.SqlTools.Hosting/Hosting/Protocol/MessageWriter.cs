@@ -77,12 +77,12 @@ namespace Microsoft.SqlTools.Hosting.Protocol
             // Make sure only one call is writing at a time.  You might be thinking
             // "Why not use a normal lock?"  We use an AsyncLock here so that the
             // message loop doesn't get blocked while waiting for I/O to complete.
-            using (await this.writeLock.LockAsync())
+            using (await this.writeLock.LockAsync().ConfigureAwait(false))
             {
                 // Send the message
-                await this.outputStream.WriteAsync(headerBytes, 0, headerBytes.Length);
-                await this.outputStream.WriteAsync(messageBytes, 0, messageBytes.Length);
-                await this.outputStream.FlushAsync();
+                await this.outputStream.WriteAsync(headerBytes, 0, headerBytes.Length).ConfigureAwait(false);
+                await this.outputStream.WriteAsync(messageBytes, 0, messageBytes.Length).ConfigureAwait(false);
+                await this.outputStream.FlushAsync().ConfigureAwait(false);
             }
         }
 
@@ -101,7 +101,7 @@ namespace Microsoft.SqlTools.Hosting.Protocol
                 Message.Request(
                     requestId,
                     requestType.MethodName,
-                    contentObject));
+                    contentObject)).ConfigureAwait(false);
         }
 
         public async Task WriteResponse<TResult>(
