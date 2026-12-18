@@ -994,31 +994,33 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
                 throw new ArgumentOutOfRangeException(SR.ConnectionServiceListDbErrorNotConnected(ownerUri));
             }
 
-            // Make sure a default connection exists
-            DbConnection connection;
-            DbConnection defaultConnection;
-            if (!connectionInfo.TryGetConnection(ConnectionType.Default, out defaultConnection))
+            await connectionInfo.DatabaseContextGate.WaitAsync(cancellationToken);
+            try
             {
-                throw new InvalidOperationException(SR.ConnectionServiceDbErrorDefaultNotConnected(ownerUri));
-            }
+                if (!OwnerToConnectionMap.TryGetValue(ownerUri, out var current) || current != connectionInfo)
+                {
+                    throw new ArgumentOutOfRangeException(SR.ConnectionServiceListDbErrorNotConnected(ownerUri));
+                }
 
-            if (IsDedicatedAdminConnection(connectionInfo.ConnectionDetails))
-            {
-                // Since this is a dedicated connection only 1 is allowed at any time. Return the default connection for use in the requested action
-                connection = defaultConnection;
-            }
-            else
-            {
-                // Try to get the DbConnection and create if it doesn't already exist
-                if (!connectionInfo.TryGetConnection(connectionType, out connection) && ConnectionType.Default != connectionType)
+                if (!connectionInfo.TryGetConnection(ConnectionType.Default, out DbConnection connection))
+                {
+                    throw new InvalidOperationException(SR.ConnectionServiceDbErrorDefaultNotConnected(ownerUri));
+                }
+
+                // Dedicated administrator connections can only use the default session.
+                if (connectionType != ConnectionType.Default && !IsDedicatedAdminConnection(connectionInfo.ConnectionDetails)
+                    && !connectionInfo.TryGetConnection(connectionType, out connection))
                 {
                     connection = await TryOpenConnectionForConnectionType(ownerUri, connectionType, alwaysPersistSecurity, connectionInfo, cancellationToken);
                 }
+
+                await VerifyConnectionOpenAsync(connection, cancellationToken);
+                return connection;
             }
-
-            await VerifyConnectionOpenAsync(connection, cancellationToken);
-
-            return connection;
+            finally
+            {
+                connectionInfo.DatabaseContextGate.Release();
+            }
         }
 
         private async Task<DbConnection> TryOpenConnectionForConnectionType(string ownerUri, string connectionType,
@@ -1820,8 +1822,14 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
             cancellationToken.ThrowIfCancellationRequested();
             if (TryFindConnection(ownerUri, out ConnectionInfo info))
             {
+                await info.DatabaseContextGate.WaitAsync(cancellationToken);
                 try
                 {
+                    if (!TryFindConnection(ownerUri, out var current) || current != info)
+                    {
+                        throw new InvalidOperationException(SR.ConnectionServiceListDbErrorNotConnected(ownerUri));
+                    }
+
                     foreach (string key in info.AllConnectionTypes)
                     {
                         info.TryGetConnection(key, out DbConnection conn);
@@ -1880,6 +1888,10 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
                             ownerUri,
                             e.ToString())
                     );
+                }
+                finally
+                {
+                    info.DatabaseContextGate.Release();
                 }
             }
             return false;

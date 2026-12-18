@@ -214,15 +214,49 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Connection
         }
 
         [Test]
+        public async Task EditConnectionWaitsForDatabaseSwitchBeforeOpening()
+        {
+            var switching = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            defaultConnection.SetupGet(c => c.Database).Returns(info.ConnectionDetails.DatabaseName);
+            defaultConnection.Setup(c => c.ChangeDatabaseAsync(NewDatabase, It.IsAny<CancellationToken>()))
+                .Returns(switching.Task);
+            using var result = CreateDatabaseContextResult();
+            var metadata = CreateMetadataConnection();
+            SetupAsyncReader(metadata, result);
+            factory.Setup(f => f.CreateSqlConnection(It.IsAny<string>(), It.IsAny<string>(), null)).Returns(metadata.Object);
+            var edit = CreateMetadataConnection();
+            string database = null;
+            edit.SetupGet(c => c.Database).Returns(() => database);
+            factory.Setup(f => f.CreateSqlConnection(It.IsAny<string>(), It.IsAny<string>(), It.IsNotNull<SqlRetryLogicBaseProvider>()))
+                .Callback<string, string, SqlRetryLogicBaseProvider>((cs, _, _) => database = new SqlConnectionStringBuilder(cs).InitialCatalog)
+                .Returns(edit.Object);
+
+            Task<bool> change = service.ChangeConnectionDatabaseContextAsync(info.OwnerUri, NewDatabase);
+            Task<DbConnection> opening = service.GetOrOpenConnection(info.OwnerUri, ConnectionType.Edit);
+            try
+            {
+                Assert.That(opening.IsCompleted, Is.False);
+                Assert.That(info.HasConnectionType(ConnectionType.Edit), Is.False);
+                using var cts = new CancellationTokenSource();
+                Task<DbConnection> cancelled = service.GetOrOpenConnection(info.OwnerUri, ConnectionType.Edit, true, cts.Token);
+                cts.Cancel();
+                Assert.CatchAsync<OperationCanceledException>(() => cancelled.WaitAsync(TimeSpan.FromSeconds(5)));
+            }
+            finally
+            {
+                switching.SetResult(true);
+            }
+
+            Assert.That(await change.WaitAsync(TimeSpan.FromSeconds(5)), Is.True);
+            Assert.That((await opening.WaitAsync(TimeSpan.FromSeconds(5))).Database, Is.EqualTo(NewDatabase));
+            edit.Verify(c => c.OpenAsync(It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        [Test]
         public async Task ChangeConnectionDatabaseContextAsyncAwaitsTokenFetcherAndOpensAsync()
         {
             var metadataConnection = CreateMetadataConnection();
-            using var result = new DataTable();
-            for (int i = 0; i < 9; i++)
-            {
-                result.Columns.Add("Column" + i, typeof(object));
-            }
-            result.Rows.Add(5, "16.0.1000.0", "RTM", "SQL Azure", "machine", "server", 1, "Premium", "P2");
+            using var result = CreateDatabaseContextResult();
             SetupAsyncReader(metadataConnection, result);
             info.InitialServerInfo = new ServerInfo { MachineName = "machine", CpuCount = 4 };
             info.ConnectionDetails.AuthenticationType = "AzureMFA";
@@ -276,6 +310,17 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Connection
 
             Assert.That((await listing).DatabaseNames, Is.EqualTo(new[] { "master" }));
             Assert.That(info.ConnectionDetails.AzureAccountToken, Is.EqualTo(originalToken));
+        }
+
+        private static DataTable CreateDatabaseContextResult()
+        {
+            var result = new DataTable();
+            for (int i = 0; i < 9; i++)
+            {
+                result.Columns.Add("Column" + i, typeof(object));
+            }
+            result.Rows.Add(5, "16.0.1000.0", "RTM", "SQL Azure", "machine", "server", 1, "Premium", "P2");
+            return result;
         }
 
         private static void SetupAsyncReader(Mock<DbConnection> connection, DataTable result)

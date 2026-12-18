@@ -403,45 +403,38 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
             using (CancellationTokenSource commandCts = new CancellationTokenSource())
             {
                 int commandDisposed = 0;
-                // Use a child CancellationTokenSource cancelled via Task.Run so HandleCancelRequest
-                // never blocks synchronously on SqlClient's internal token cancellation callback or
-                // DbCommand.Cancel() when a socket is dead or contending on a lock.
-                using var cancellationRegistration = cancellationToken.Register(() =>
+                async Task CancelCommandAsync()
                 {
-                    _ = Task.Run(() =>
+                    try
                     {
-                        try
-                        {
-                            commandCts.Cancel();
-                        }
-                        catch (ObjectDisposedException)
-                        {
-                            // Command already completed and disposed commandCts
-                        }
-                        catch (Exception ex)
-                        {
-                            Logger.Warning($"Error cancelling command token: {ex.Message}");
-                        }
+                        // Mark the token immediately. Even without provider callbacks, run Cancel off the RPC thread.
+                        await commandCts.CancelAsync().ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+                    }
+                    catch (AggregateException ex)
+                    {
+                        Logger.Warning($"Error cancelling command token: {ex.Message}");
+                    }
 
-                        if (Volatile.Read(ref commandDisposed) != 0)
-                        {
-                            return;
-                        }
+                    if (Volatile.Read(ref commandDisposed) != 0)
+                    {
+                        return;
+                    }
 
-                        try
-                        {
-                            dbCommand?.Cancel();
-                        }
-                        catch (Exception ex)
-                        {
-                            Logger.Warning($"Error cancelling DbCommand: {ex.Message}");
-                        }
-                    });
-                });
+                    try
+                    {
+                        dbCommand.Cancel();
+                    }
+                    catch (Exception ex)
+                    {
+                        Logger.Warning($"Error cancelling DbCommand: {ex.Message}");
+                    }
+                }
 
+                using var cancellationRegistration = cancellationToken.Register(() => _ = CancelCommandAsync());
                 CancellationToken commandToken = commandCts.Token;
                 try
                 {
+                    commandToken.ThrowIfCancellationRequested();
                     // Setup the command for executing the batch
                     dbCommand.CommandText = BatchText;
                     dbCommand.CommandType = CommandType.Text;
@@ -461,6 +454,7 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
                         dbCommand.CommandText += Environment.NewLine;
 
                         await ConnectionService.EnsureConnectionIsOpenAsync(conn, commandToken);
+                        cancellationToken.ThrowIfCancellationRequested();
 
                         // Fetch schema info separately, since CommandBehavior.KeyInfo will include primary
                         // key columns in the result set, even if they weren't part of the select statement.
@@ -480,6 +474,7 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
                     }
 
                     await ConnectionService.EnsureConnectionIsOpenAsync(conn, commandToken);
+                    cancellationToken.ThrowIfCancellationRequested();
 
                     // Execute the command to get back a reader
                     using (DbDataReader reader = await dbCommand.ExecuteReaderAsync(commandToken))

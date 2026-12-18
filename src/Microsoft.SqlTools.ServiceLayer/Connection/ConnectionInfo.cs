@@ -54,6 +54,9 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
         internal readonly ConcurrentDictionary<string, DbConnection> ConnectionTypeToConnectionMap =
             new ConcurrentDictionary<string, DbConnection>();
 
+        // A database switch must see every connection opened with the previous database details.
+        internal SemaphoreSlim DatabaseContextGate { get; } = new(1, 1);
+
         /// <summary>
         /// Returns true if the db connection is to any cloud instance
         /// </summary>

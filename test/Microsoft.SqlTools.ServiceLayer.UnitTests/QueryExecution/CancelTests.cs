@@ -181,6 +181,22 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.QueryExecution
         }
 
         [Test]
+        public void CancellationDuringCommandCreationDoesNotStartExecution()
+        {
+            using var cts = new CancellationTokenSource();
+            var connection = new Mock<DbConnection>();
+            connection.SetupGet(c => c.State).Returns(ConnectionState.Open);
+            var command = new Mock<DbCommand>();
+            connection.Protected().Setup<DbCommand>("CreateDbCommand")
+                .Callback(() => cts.Cancel()).Returns(command.Object);
+            var batch = new Batch(Constants.StandardQuery, Common.SubsectionDocument, Common.Ordinal, MemoryFileSystem.GetFileStreamFactory());
+
+            Assert.ThrowsAsync<OperationCanceledException>(() => batch.Execute(connection.Object, cts.Token));
+            command.Protected().Verify("ExecuteDbDataReaderAsync", Times.Never(),
+                ItExpr.IsAny<CommandBehavior>(), ItExpr.IsAny<CancellationToken>());
+        }
+
+        [Test]
         public void ProviderExceptionAfterBatchCancellationIsNotABatchError()
         {
             using var cts = new CancellationTokenSource();
