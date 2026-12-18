@@ -72,7 +72,7 @@ namespace Microsoft.SqlTools.SqlCore.SchemaCompare
                 }
                 if (!this.ScriptGenerationResult.Success)
                 {
-                    ErrorMessage = this.ScriptGenerationResult.Message;
+                    ErrorMessage = SchemaCompareUtils.AddReasonsFromComparisonResult(this.ScriptGenerationResult.Message, this.ComparisonResult);
                     throw new Exception(ErrorMessage);
                 }
             }

@@ -11,6 +11,7 @@ using Microsoft.SqlServer.Dac;
 using Microsoft.SqlServer.Dac.Compare;
 using Microsoft.SqlServer.Dac.Model;
 using Microsoft.SqlTools.SqlCore.SchemaCompare.Contracts;
+using Microsoft.SqlTools.Utility;
 
 namespace Microsoft.SqlTools.SqlCore.SchemaCompare
 {
@@ -21,6 +22,84 @@ namespace Microsoft.SqlTools.SqlCore.SchemaCompare
     internal static class SchemaCompareUtils
     {
         private static readonly Regex ExcessWhitespaceRegex = new Regex(" {2,}", RegexOptions.Compiled);
+
+        private const int MaxAddedReasons = 10;
+
+        /// <summary>
+        /// Adds the reasons DacFx recorded on <paramref name="comparisonResult"/> to <paramref name="message"/>, the error of
+        /// a failed Generate Script or Publish. DacFx builds the deployment plan during Compare; when it can't,
+        /// the compare still succeeds but Generate Script and Publish are refused with only "...is not possible for this
+        /// comparison result.", and the reason is a message on the result. When an element of the source or target model
+        /// has a validation error, such as a project's user whose login is in a database reference that wasn't loaded,
+        /// that message is just "Cannot generate deployment plan due to an internal error.", so the models' validation
+        /// errors are added as well. Reasons already in <paramref name="message"/> aren't repeated.
+        /// </summary>
+        internal static string AddReasonsFromComparisonResult(string message, SchemaComparisonResult comparisonResult)
+        {
+            if (comparisonResult == null)
+            {
+                return message;
+            }
+
+            var comparisonMessages = comparisonResult.GetErrors().ToList();
+            return AddReasons(
+                message,
+                comparisonMessages.Where(m => m.MessageType == DacMessageType.Error).Select(m => m.Message),
+                Deferred(() => GetValidationErrors(comparisonResult.SourceModel))
+                    .Concat(Deferred(() => GetValidationErrors(comparisonResult.TargetModel))),
+                comparisonMessages.Where(m => m.MessageType == DacMessageType.Warning).Select(m => m.Message));
+        }
+
+        /// <summary>
+        /// Adds up to ten reasons to <paramref name="message"/>: errors first, then the models' validation errors,
+        /// which explain "Cannot generate deployment plan due to an internal error.", then warnings, such as possible
+        /// data loss on a table, which don't stop an operation on their own. A source is read only while there's room
+        /// for its reasons, so the models aren't validated when the errors already fill the list.
+        /// </summary>
+        internal static string AddReasons(string message, IEnumerable<string> errors, IEnumerable<string> validationErrors, IEnumerable<string> warnings)
+        {
+            List<string> reasons = errors
+                .Concat(validationErrors)
+                .Concat(warnings)
+                .Where(reason => !string.IsNullOrWhiteSpace(reason) && (message == null || !message.Contains(reason)))
+                .Distinct()
+                .Take(MaxAddedReasons)
+                .ToList();
+
+            return reasons.Count == 0
+                ? message
+                : string.Join(Environment.NewLine, new[] { message }.Concat(reasons).Where(line => !string.IsNullOrEmpty(line)));
+        }
+
+        private static IEnumerable<string> Deferred(Func<IEnumerable<string>> getReasons)
+        {
+            foreach (string reason in getReasons())
+            {
+                yield return reason;
+            }
+        }
+
+        /// <summary>
+        /// Returns the validation errors of a model built from scripts. A model read from a database is read-only, so
+        /// validating it throws, and it has nothing to add.
+        /// </summary>
+        private static IEnumerable<string> GetValidationErrors(TSqlModel model)
+        {
+            if (model == null)
+            {
+                return Enumerable.Empty<string>();
+            }
+
+            try
+            {
+                return model.Validate().Where(m => m.MessageType == DacMessageType.Error).Select(m => m.ToString()).ToList();
+            }
+            catch (Exception e)
+            {
+                Logger.Verbose($"Schema compare could not validate a model to explain a failed operation: {e.Message}");
+                return Enumerable.Empty<string>();
+            }
+        }
 
         /// <summary>
         /// Applies an operation to every item, retrying failures after successful items have
