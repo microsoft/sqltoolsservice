@@ -68,7 +68,7 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData.UpdateManagement
                 else if (columnType == typeof(DateTimeOffset))
                 {
                     Value = DateTimeOffset.Parse(valueAsString, GetDateFormatProvider(valueAsString));
-                    ValueAsString = FormatDateValue((DateTimeOffset)Value);
+                    ValueAsString = FormatDateValue((DateTimeOffset)Value, YearFirstDateTimeOffsetFormat);
                 }
                 else if (columnType == typeof(bool))
                 {
@@ -83,7 +83,7 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData.UpdateManagement
                         ? Convert.ChangeType(valueAsString, columnType,
                             columnType == typeof(DateTime) ? GetDateFormatProvider(valueAsString) : CultureInfo.CurrentCulture)
                         : valueAsString;
-                    ValueAsString = Value is DateTime dateTime ? FormatDateValue(dateTime) : Value.ToString();
+                    ValueAsString = Value is DateTime dateTime ? FormatDateValue(dateTime, YearFirstDateTimeFormat) : Value.ToString();
                 }
             }
             catch (FormatException fe)
@@ -110,13 +110,26 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData.UpdateManagement
         }
 
         /// <summary>
-        /// Shows an edited date in the Gregorian calendar, like the rest of the grid. Cultures that
-        /// already use the Gregorian calendar keep their usual format.
+        /// Shows an edited date in the Gregorian calendar, like the rest of the grid. When the current
+        /// culture formats dates in the Gregorian calendar, the value keeps that culture's usual format.
+        /// Otherwise it's written year first with the invariant culture, the form
+        /// <see cref="GetDateFormatProvider"/> reads with the invariant culture, so editing the cell again
+        /// gives the same date.
         /// </summary>
-        private static string FormatDateValue(IFormattable value) =>
-            CultureInfo.CurrentCulture.Calendar is GregorianCalendar
+        /// <remarks>
+        /// The check is on DateTimeFormat.Calendar, the calendar dates are formatted in, not on
+        /// CultureInfo.Calendar. CommandOptions.LocaleSetter builds the culture from VS Code's display
+        /// language and gives it the OS date format, so with English VS Code and Saudi regional settings,
+        /// CultureInfo.Calendar is Gregorian while dates are formatted in the Hijri calendar.
+        /// </remarks>
+        private static string FormatDateValue(IFormattable value, string yearFirstFormat) =>
+            CultureInfo.CurrentCulture.DateTimeFormat.Calendar is GregorianCalendar
                 ? value.ToString(null, CultureInfo.CurrentCulture)
-                : value.ToString(null, CultureInfo.InvariantCulture);
+                : value.ToString(yearFirstFormat, CultureInfo.InvariantCulture);
+
+        private const string YearFirstDateTimeFormat = "yyyy-MM-dd HH:mm:ss.FFFFFFF";
+
+        private const string YearFirstDateTimeOffsetFormat = "yyyy-MM-dd HH:mm:ss.FFFFFFF zzz";
 
         #region Properties
 

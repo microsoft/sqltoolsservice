@@ -12,6 +12,7 @@ using System.Globalization;
 using Microsoft.SqlTools.ServiceLayer.EditData.Contracts;
 using Microsoft.SqlTools.ServiceLayer.EditData.UpdateManagement;
 using Microsoft.SqlTools.ServiceLayer.QueryExecution.Contracts;
+using Microsoft.SqlTools.Utility;
 using NUnit.Framework;
 
 namespace Microsoft.SqlTools.ServiceLayer.UnitTests.EditData
@@ -231,6 +232,71 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.EditData
             finally
             {
                 CultureInfo.CurrentCulture = original;
+            }
+        }
+
+        [TestCase("ar-SA")]
+        [TestCase("th-TH")]
+        [TestCase("fa-IR")]
+        public void EditedDateIsGregorianWhenOnlyTheDateFormatUsesAnotherCalendar(string osCultureName)
+        {
+            // STS builds its culture from VS Code's display language and keeps the OS date format
+            // (CommandOptions.LocaleSetter). With English VS Code and, for example, Saudi regional
+            // settings, the culture's own calendar is Gregorian but dates are formatted in the Hijri one.
+            CultureInfo originalCulture = CultureInfo.CurrentCulture;
+            CultureInfo originalUICulture = CultureInfo.CurrentUICulture;
+            try
+            {
+                CultureInfo.CurrentCulture = new CultureInfo(osCultureName);
+                new CommandOptions(new[] { "--locale", "en" }, "MicrosoftSqlToolsServiceLayer");
+                Assert.That(CultureInfo.CurrentCulture.Calendar, Is.InstanceOf<GregorianCalendar>(), "Display language's calendar");
+                Assert.That(CultureInfo.CurrentCulture.DateTimeFormat.Calendar, Is.Not.InstanceOf<GregorianCalendar>(), "OS date format's calendar");
+
+                CellUpdate dateTimeUpdate = new CellUpdate(GetWrapper<DateTime>("datetime2"), "2026-12-18 13:05:23.123");
+                Assert.That(dateTimeUpdate.ValueAsString, Is.EqualTo("2026-12-18 13:05:23.123"));
+
+                CellUpdate offsetUpdate = new CellUpdate(GetWrapper<DateTimeOffset>("datetimeoffset"), "2026-12-18 13:05:23 +01:00");
+                Assert.That(offsetUpdate.ValueAsString, Is.EqualTo("2026-12-18 13:05:23 +01:00"));
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = originalCulture;
+                CultureInfo.CurrentUICulture = originalUICulture;
+            }
+        }
+
+        [TestCase("ar-SA", false)]
+        [TestCase("th-TH", false)]
+        [TestCase("fa-IR", false)]
+        [TestCase("ar-SA", true)]
+        [TestCase("de-DE", false)]
+        [TestCase("en-US", false)]
+        public void EditedDateReadsBackAsTheSameDate(string osCultureName, bool englishDisplayLanguage)
+        {
+            // An edited value becomes the cell's text, which is what the user starts from when they
+            // edit the cell again.
+            CultureInfo originalCulture = CultureInfo.CurrentCulture;
+            CultureInfo originalUICulture = CultureInfo.CurrentUICulture;
+            try
+            {
+                CultureInfo.CurrentCulture = new CultureInfo(osCultureName);
+                if (englishDisplayLanguage)
+                {
+                    new CommandOptions(new[] { "--locale", "en" }, "MicrosoftSqlToolsServiceLayer");
+                }
+
+                CellUpdate firstDateTime = new CellUpdate(GetWrapper<DateTime>("datetime2"), "2026-12-18 13:05:23");
+                CellUpdate secondDateTime = new CellUpdate(GetWrapper<DateTime>("datetime2"), firstDateTime.ValueAsString);
+                Assert.That(secondDateTime.Value, Is.EqualTo(new DateTime(2026, 12, 18, 13, 5, 23)), $"Edited again from '{firstDateTime.ValueAsString}'");
+
+                CellUpdate firstOffset = new CellUpdate(GetWrapper<DateTimeOffset>("datetimeoffset"), "2026-12-18 13:05:23 +01:00");
+                CellUpdate secondOffset = new CellUpdate(GetWrapper<DateTimeOffset>("datetimeoffset"), firstOffset.ValueAsString);
+                Assert.That(secondOffset.Value, Is.EqualTo(new DateTimeOffset(2026, 12, 18, 13, 5, 23, TimeSpan.FromHours(1))), $"Edited again from '{firstOffset.ValueAsString}'");
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = originalCulture;
+                CultureInfo.CurrentUICulture = originalUICulture;
             }
         }
 
