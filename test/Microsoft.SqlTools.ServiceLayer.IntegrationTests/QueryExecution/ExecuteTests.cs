@@ -29,7 +29,7 @@ namespace Microsoft.SqlTools.ServiceLayer.IntegrationTests.QueryExecution
         public async Task CancelledInsertOutputCannotBeCommittedTwice()
         {
             var info = (await LiveConnectionHelper.InitLiveConnectionInfoAsync()).ConnectionInfo;
-            Assert.True(info.TryGetConnection(ConnectionType.Default, out var connection));
+            var connection = await ConnectionService.Instance.GetOrOpenConnection(info.OwnerUri, ConnectionType.Default);
             Assert.True(ConnectionService.Instance.TryGetAsSqlConnection(connection, out var sqlConnection));
             using var command = sqlConnection.CreateCommand();
             command.CommandText = "CREATE TABLE #EditCancel (id int IDENTITY PRIMARY KEY)";
