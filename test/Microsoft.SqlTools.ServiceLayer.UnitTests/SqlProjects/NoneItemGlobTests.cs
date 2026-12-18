@@ -114,6 +114,9 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.SqlProjects
             Assert.IsFalse(SqlProjectsService.IsOnlyInNoneItemGlob(projectFolder, items, @"Scripts\Pre-Deployment\a.sql"), "listed by name");
             Assert.IsTrue(SqlProjectsService.IsOnlyInNoneItemGlob(projectFolder, items, "Scripts/Pre-Deployment/sub/b.sql"), "matched by the pattern");
             Assert.IsFalse(SqlProjectsService.IsOnlyInNoneItemGlob(projectFolder, items, @"Tables\T.sql"), "not a None item");
+
+            // '[' isn't an MSBuild wildcard, so this is an item listed by name and goes through DacFx
+            Assert.IsFalse(SqlProjectsService.IsOnlyInNoneItemGlob(projectFolder, new[] { @"Docs\[draft].md" }, @"Docs\[draft].md"), "'[' in a name");
         }
 
         [Test]
@@ -137,6 +140,8 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.SqlProjects
             CollectionAssert.IsEmpty(SqlProjectsService.ExpandItemGlob(projectFolder, @"..\**\*.sql"));
             CollectionAssert.IsEmpty(SqlProjectsService.ExpandItemGlob(projectFolder, Path.Combine(Path.GetTempPath(), "*.sql")));
             CollectionAssert.IsEmpty(SqlProjectsService.ExpandItemGlob(projectFolder, @"Missing\*.sql"));
+            CollectionAssert.IsEmpty(SqlProjectsService.ExpandItemGlob(projectFolder, @"\Scripts\**\*.sql"), "rooted with a backslash");
+            CollectionAssert.IsEmpty(SqlProjectsService.ExpandItemGlob(projectFolder, "/Scripts/**/*.sql"), "rooted with a slash");
         }
 
         [Test]
@@ -153,7 +158,7 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.SqlProjects
             (string[] noneItems, string[] folders) = SqlProjectsService.ExpandNoneItemGlobs(
                 projectFolder,
                 new[] { @"Scripts\**\*.sql", "Settings.json", @"Scripts\Pre-Deployment\a.sql", @"Scripts\*-Deployment\*.sql" },
-                new[] { "Scripts", @"Scripts\**", "Tables" },
+                new[] { "Scripts", @"Scripts\**", "Tables", @"Tables\[Archive]" },
                 new[] { @"Scripts\Script.PreDeployment.sql", @"Scripts\Script.PostDeployment.sql" });
 
             CollectionAssert.AreEquivalent(new[]
@@ -167,6 +172,7 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.SqlProjects
             {
                 "Scripts",
                 "Tables",
+                @"Tables\[Archive]",
                 @"Scripts\Pre-Deployment",
                 @"Scripts\Pre-Deployment\sub",
                 @"Scripts\Post-Deployment",

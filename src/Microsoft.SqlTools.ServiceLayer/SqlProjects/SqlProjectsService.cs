@@ -973,16 +973,12 @@ namespace Microsoft.SqlTools.ServiceLayer.SqlProjects
         }
 
         /// <summary>
-        /// MSBuild item globs can contain *, ?, or character classes like [abc]
-        /// </summary>
-        private static readonly SearchValues<char> GlobCharacters = SearchValues.Create("*?[");
-
-        private static bool IsGlobPattern(string path) => path.AsSpan().ContainsAny(GlobCharacters);
-
-        /// <summary>
-        /// The MSBuild wildcards: * and ? (** is two *)
+        /// The MSBuild wildcards: * and ? (** is two *). MSBuild has no other wildcard, so a '[' is
+        /// part of a file or folder name (e.g. a folder named "[Archive]").
         /// </summary>
         private static readonly SearchValues<char> WildcardCharacters = SearchValues.Create("*?");
+
+        private static bool IsGlobPattern(string path) => path.AsSpan().ContainsAny(WildcardCharacters);
 
         /// <summary>
         /// DacFx.Projects returns a None item such as &lt;None Include="Scripts\**\*.sql" /&gt; as the pattern itself,
@@ -1065,7 +1061,8 @@ namespace Microsoft.SqlTools.ServiceLayer.SqlProjects
         internal static IEnumerable<string> ExpandItemGlob(string projectFolder, string pattern)
         {
             string[] segments = pattern.Replace('/', '\\').Split('\\', StringSplitOptions.RemoveEmptyEntries);
-            if (segments.Length == 0 || Path.IsPathRooted(pattern) || segments.Any(segment => segment == ".."))
+            if (segments.Length == 0 || Path.IsPathRooted(pattern) || pattern.StartsWith('\\') || pattern.StartsWith('/')
+                || segments.Any(segment => segment == ".."))
             {
                 return Enumerable.Empty<string>();
             }
