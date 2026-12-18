@@ -5,20 +5,86 @@
 
 #nullable disable
 
+using System;
 using System.Collections.Concurrent;
 using System.Data.Common;
+using System.Threading.Tasks;
 using Microsoft.SqlTools.ServiceLayer.Connection;
+using Microsoft.SqlTools.ServiceLayer.EditData;
+using Microsoft.SqlTools.ServiceLayer.EditData.Contracts;
+using Microsoft.SqlTools.ServiceLayer.EditData.UpdateManagement;
 using Microsoft.SqlTools.ServiceLayer.IntegrationTests.Utility;
 using Microsoft.SqlTools.ServiceLayer.QueryExecution;
 using Microsoft.SqlTools.ServiceLayer.QueryExecution.DataStorage;
 using Microsoft.SqlTools.ServiceLayer.SqlContext;
 using Microsoft.SqlTools.ServiceLayer.Test.Common;
+using Moq;
 using NUnit.Framework;
 
 namespace Microsoft.SqlTools.ServiceLayer.IntegrationTests.QueryExecution
 {
     public class ExecuteTests
     {
+        [Test]
+        public async Task CancelledInsertOutputCannotBeCommittedTwice()
+        {
+            var info = (await LiveConnectionHelper.InitLiveConnectionInfoAsync()).ConnectionInfo;
+            Assert.True(info.TryGetConnection(ConnectionType.Default, out var connection));
+            Assert.True(ConnectionService.Instance.TryGetAsSqlConnection(connection, out var sqlConnection));
+            using var command = sqlConnection.CreateCommand();
+            command.CommandText = "CREATE TABLE #EditCancel (id int IDENTITY PRIMARY KEY)";
+            await command.ExecuteNonQueryAsync();
+            try
+            {
+                const string select = "SELECT id FROM #EditCancel";
+                using var query = CreateAndExecuteQuery(select, info, MemoryFileSystem.GetFileStreamFactory());
+                var factory = new Mock<IEditMetadataFactory>();
+                factory.Setup(f => f.GetObjectMetadata(sqlConnection, It.IsAny<string[]>(), "Table"))
+                    .Returns(new EditTableMetadata
+                    {
+                        EscapedMultipartName = "[#EditCancel]",
+                        Columns = new[] { new EditColumnMetadata { EscapedName = "[id]", IsIdentity = true } }
+                    });
+                var session = new EditSession(factory.Object);
+                var init = new EditInitializeParams
+                {
+                    ObjectName = "#EditCancel", ObjectType = "Table", Filters = new EditInitializeFiltering(), QueryString = select
+                };
+                session.Initialize(init, () => Task.FromResult<DbConnection>(sqlConnection),
+                    _ => Task.FromResult(new EditSession.EditSessionQueryExecutionState(query)),
+                    () => Task.CompletedTask, Task.FromException);
+                await session.InitializeTask;
+
+                var rowId = session.CreateRow().NewRowId;
+                var insert = session.EditCache[rowId];
+                // Run the actual INSERT, then interrupt consumption of its output deterministically.
+                var interrupted = new Mock<RowEditBase> { CallBase = true };
+                interrupted.Setup(e => e.GetCommand(sqlConnection)).Returns(() => insert.GetCommand(sqlConnection));
+                interrupted.Setup(e => e.ApplyChanges(It.IsAny<DbDataReader>())).Callback(() =>
+                {
+                    session.CancelCommit();
+                    throw new OperationCanceledException();
+                });
+                session.EditCache[rowId] = interrupted.Object;
+                Exception failure = null;
+                session.CommitEdits(sqlConnection, () => Task.CompletedTask, ex =>
+                {
+                    failure = ex;
+                    return Task.CompletedTask;
+                });
+                await session.CommitTask;
+                Assert.That(failure?.Message, Is.EqualTo(SR.EditDataCommitOutcomeUnknown));
+                Assert.Throws<InvalidOperationException>(() => session.CommitEdits(sqlConnection, () => Task.CompletedTask, Task.FromException));
+                command.CommandText = "SELECT COUNT(*) FROM #EditCancel";
+                Assert.That(await command.ExecuteScalarAsync(), Is.EqualTo(1));
+            }
+            finally
+            {
+                command.CommandText = "DROP TABLE #EditCancel";
+                await command.ExecuteNonQueryAsync();
+            }
+        }
+
         [Test]
         public void RollbackTransactionFailsWithoutBeginTransaction()
         {

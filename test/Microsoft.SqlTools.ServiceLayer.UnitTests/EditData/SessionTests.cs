@@ -1433,7 +1433,11 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.EditData
 
             Assert.That(successCalled, Is.False);
             Assert.That(failureException, Is.InstanceOf<OperationCanceledException>());
-            Assert.That(s.EditCache, Is.Not.Empty);
+            Assert.That(failureException.Message, Is.EqualTo(SR.EditDataCommitOutcomeUnknown));
+            Assert.Throws<InvalidOperationException>(() => s.CommitEdits(conn, () => Task.CompletedTask, _ => Task.CompletedTask));
+            Assert.Throws<InvalidOperationException>(() => s.CreateRow());
+            Assert.Throws<InvalidOperationException>(() => s.ScriptEdits());
+            edit.Verify(e => e.GetCommand(conn), Times.Once);
         }
 
         private sealed class CancellableEditDbCommand : DbCommand

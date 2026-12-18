@@ -37,6 +37,7 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData
         private readonly Lock sessionLock = new Lock();
         private CancellationTokenSource commitCancellationSource;
         private bool closed;
+        private volatile bool requiresReload;
 
         /// <summary>
         /// Constructs a new edit session bound to the result set and metadat object provided
@@ -656,14 +657,23 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData
                 foreach (RowEditBase editOperation in editOperations)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    bool commandStarted = false;
                     try
                     {
                         // Get the command from the edit operation and execute it asynchronously
                         using DbCommand editCommand = await editOperation.GetCommandAsync(connection, cancellationToken);
                         cancellationToken.ThrowIfCancellationRequested();
                         using var registration = cancellationToken.Register(editCommand.Cancel);
+                        cancellationToken.ThrowIfCancellationRequested();
+                        commandStarted = true;
                         using DbDataReader reader = await editCommand.ExecuteReaderAsync(cancellationToken);
                         editOperation.ApplyChanges(reader);
+                    }
+                    catch (Exception ex) when (commandStarted && (cancellationToken.IsCancellationRequested || ex is OperationCanceledException))
+                    {
+                        // The write may have committed before its output was read. Never replay it.
+                        requiresReload = true;
+                        throw new OperationCanceledException(SR.EditDataCommitOutcomeUnknown, ex, cancellationToken);
                     }
                     catch (EditDataDeleteException)
                     {
@@ -739,6 +749,10 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData
 
         private void ThrowIfNotInitialized()
         {
+            if (requiresReload)
+            {
+                throw new InvalidOperationException(SR.EditDataCommitOutcomeUnknown);
+            }
             if (!IsInitialized)
             {
                 throw new InvalidOperationException(SR.EditDataSessionNotInitialized);

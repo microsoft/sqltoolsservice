@@ -214,6 +214,24 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Connection
         }
 
         [Test]
+        public async Task FailedSecondarySwitchKeepsDefaultDatabaseAndEvictsStaleConnection()
+        {
+            var edit = new Mock<DbConnection>();
+            edit.SetupGet(c => c.State).Returns(ConnectionState.Open);
+            edit.SetupGet(c => c.Database).Returns(info.ConnectionDetails.DatabaseName);
+            edit.Setup(c => c.ChangeDatabaseAsync(NewDatabase, It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new InvalidOperationException("Switch failed"));
+            info.AddConnection(ConnectionType.Edit, edit.Object);
+
+            Assert.That(await service.ChangeConnectionDatabaseContextAsync(info.OwnerUri, NewDatabase), Is.False);
+            Assert.That(info.ConnectionDetails.DatabaseName, Is.EqualTo(NewDatabase));
+            Assert.That(info.HasConnectionType(ConnectionType.Edit), Is.False);
+            edit.Protected().Verify("Dispose", Times.Once(), true);
+            Assert.That(info.TryGetConnection(ConnectionType.Default, out var primary), Is.True);
+            Assert.That(primary, Is.SameAs(defaultConnection.Object));
+        }
+
+        [Test]
         public async Task EditConnectionWaitsForDatabaseSwitchBeforeOpening()
         {
             var switching = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);

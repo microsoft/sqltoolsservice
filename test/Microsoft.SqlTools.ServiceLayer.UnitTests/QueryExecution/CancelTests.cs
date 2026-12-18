@@ -181,6 +181,30 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.QueryExecution
         }
 
         [Test]
+        public async Task CancelQueryWhileOpeningDefaultConnection()
+        {
+            var info = Common.CreateTestConnectionInfo(null, false, false);
+            var opening = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var connection = new Mock<DbConnection>();
+            connection.Setup(c => c.OpenAsync(It.IsAny<CancellationToken>())).Returns((CancellationToken token) =>
+            {
+                opening.SetResult(token);
+                return Task.Delay(TimeSpan.FromSeconds(10), token);
+            });
+            info.ConnectionTypeToConnectionMap[ConnectionType.Default] = connection.Object;
+            ConnectionService.Instance.OwnerToConnectionMap[info.OwnerUri] = info;
+            using var query = new Query(Constants.StandardQuery, info, new QueryExecutionSettings(), MemoryFileSystem.GetFileStreamFactory());
+            query.Execute();
+            var token = await opening.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            query.Cancel();
+            await query.ExecutionTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.That(token.IsCancellationRequested, Is.True);
+            Assert.That(query.HasExecuted, Is.False);
+            connection.Protected().Verify("CreateDbCommand", Times.Never());
+        }
+
+        [Test]
         public void CancellationDuringCommandCreationDoesNotStartExecution()
         {
             using var cts = new CancellationTokenSource();

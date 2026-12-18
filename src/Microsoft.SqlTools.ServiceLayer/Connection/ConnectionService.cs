@@ -15,6 +15,7 @@ using System.Diagnostics.CodeAnalysis;
 using Microsoft.Data.SqlClient;
 using Microsoft.Data.SqlClient.AlwaysEncrypted.AzureKeyVaultProvider;
 using System.Globalization;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.SqlTools.Hosting.Protocol;
@@ -980,7 +981,7 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
         public virtual Task<DbConnection> GetOrOpenConnection(string ownerUri, string connectionType, bool alwaysPersistSecurity = false)
             => GetOrOpenConnection(ownerUri, connectionType, alwaysPersistSecurity, CancellationToken.None);
 
-        internal async Task<DbConnection> GetOrOpenConnection(string ownerUri, string connectionType,
+        internal virtual async Task<DbConnection> GetOrOpenConnection(string ownerUri, string connectionType,
             bool alwaysPersistSecurity, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -1830,9 +1831,17 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
                         throw new InvalidOperationException(SR.ConnectionServiceListDbErrorNotConnected(ownerUri));
                     }
 
-                    foreach (string key in info.AllConnectionTypes)
+                    // A user-issued USE may already have changed the default session. Establish
+                    // its context before touching secondary sessions, which can fail independently.
+                    foreach (string key in info.AllConnectionTypes.OrderByDescending(key => key == ConnectionType.Default))
                     {
                         info.TryGetConnection(key, out DbConnection conn);
+
+                        if (key != ConnectionType.Default && conn != null && conn.State != ConnectionState.Open)
+                        {
+                            RemoveCachedConnection(info, key, conn);
+                            continue;
+                        }
 
                         if (conn != null && conn.Database != newDatabaseName && conn.State == ConnectionState.Open)
                         {
@@ -1864,9 +1873,12 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
                                 await conn.ChangeDatabaseAsync(newDatabaseName, cancellationToken);
                             }
                         }
+                        if (key == ConnectionType.Default)
+                        {
+                            info.ConnectionDetails.DatabaseName = newDatabaseName;
+                        }
                     }
 
-                    info.ConnectionDetails.DatabaseName = newDatabaseName;
                     ConnectionChangedParams parameters = new ConnectionChangedParams();
                     IConnectionSummary summary = info.ConnectionDetails;
                     parameters.Connection = summary.Clone();
@@ -1877,10 +1889,12 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
+                    ReconcileDatabaseContext(info);
                     throw;
                 }
                 catch (Exception e)
                 {
+                    ReconcileDatabaseContext(info);
                     Logger.Error(
                         string.Format(
                             "Exception caught while trying to change database context to [{0}] for OwnerUri [{1}]. Exception:{2}",
@@ -1895,6 +1909,31 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
                 }
             }
             return false;
+        }
+
+        private static void ReconcileDatabaseContext(ConnectionInfo info)
+        {
+            if (info.TryGetConnection(ConnectionType.Default, out DbConnection primary) && primary.State == ConnectionState.Open)
+            {
+                info.ConnectionDetails.DatabaseName = primary.Database;
+            }
+
+            foreach (var pair in info.ConnectionTypeToConnectionMap)
+            {
+                if (pair.Key != ConnectionType.Default &&
+                    (pair.Value.State != ConnectionState.Open || pair.Value.Database != info.ConnectionDetails.DatabaseName))
+                {
+                    RemoveCachedConnection(info, pair.Key, pair.Value);
+                }
+            }
+        }
+
+        private static void RemoveCachedConnection(ConnectionInfo info, string key, DbConnection connection)
+        {
+            if (info.ConnectionTypeToConnectionMap.TryRemove(new KeyValuePair<string, DbConnection>(key, connection)))
+            {
+                connection.Dispose();
+            }
         }
 
         private async Task<ServerInfo> GetDatabaseContextServerInfoAsync(ConnectionInfo info, CancellationToken cancellationToken = default)

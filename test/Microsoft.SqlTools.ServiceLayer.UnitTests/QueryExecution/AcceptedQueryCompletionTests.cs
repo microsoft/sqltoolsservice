@@ -7,6 +7,7 @@
 
 using System;
 using System.Data.Common;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.SqlTools.ServiceLayer.Connection;
 using Microsoft.SqlTools.ServiceLayer.QueryExecution;
@@ -141,7 +142,7 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.QueryExecution
             // token. This runs on the first query after every connect. It used to escape through an
             // async void method and terminate the service process.
             connectionService
-                .Setup(s => s.GetOrOpenConnection(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>()))
+                .Setup(s => s.GetOrOpenConnection(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                 .ThrowsAsync(new InvalidOperationException("simulated: applying session SET options failed"));
 
             var queryService = CreateService(connectionService);
@@ -173,8 +174,7 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.QueryExecution
         public async Task CancelDuringStalledSessionOptionsCompletesAcceptedQuery()
         {
             ConnectionInfo ci = Common.CreateConnectedConnectionInfo(Common.StandardTestDataSet, false, false);
-            var stalledSessionOptions = new TaskCompletionSource<DbConnection>(
-                TaskCreationOptions.RunContinuationsAsynchronously);
+            var opening = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
 
             var connectionService = new Mock<ConnectionService>();
             ConnectionInfo outVal;
@@ -183,8 +183,13 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.QueryExecution
                 .OutCallback((string owner, out ConnectionInfo connInfo) => connInfo = ci)
                 .Returns(true);
             connectionService
-                .Setup(s => s.GetOrOpenConnection(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>()))
-                .Returns(stalledSessionOptions.Task);
+                .Setup(s => s.GetOrOpenConnection(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Returns(async (string _, string _, bool _, CancellationToken token) =>
+                {
+                    opening.SetResult(token);
+                    await Task.Delay(Timeout.Infinite, token);
+                    return (DbConnection)null;
+                });
 
             var queryService = CreateService(connectionService);
             var (executeContext, events) = CreateRequestContext();
@@ -194,41 +199,25 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.QueryExecution
                 OwnerUri = Constants.OwnerUri
             };
 
-            try
+            await queryService.HandleExecuteRequest(queryParams, executeContext.Object);
+            var connectionToken = await opening.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.That(events.Results, Is.EqualTo(1), "the client was told the query was accepted");
+            Assert.That(queryService.WorkTask.IsCompleted, Is.False);
+
+            var cancelContext = RequestContextMocks.Create<QueryCancelResult>(_ => { });
+            await queryService.HandleCancelRequest(
+                new QueryCancelParams { OwnerUri = Constants.OwnerUri },
+                cancelContext.Object);
+            await queryService.WorkTask.WaitAsync(TimeSpan.FromSeconds(5));
+            await WaitUntil(() => events.Completions == 1);
+
+            Assert.Multiple(() =>
             {
-                await queryService.HandleExecuteRequest(queryParams, executeContext.Object);
-                await WaitUntil(() => events.Results == 1);
-
-                Assert.That(events.Results, Is.EqualTo(1), "the client was told the query was accepted");
-                Assert.That(queryService.WorkTask.IsCompleted, Is.False,
-                    "execution is stuck applying session options before Query.Execute is called");
-
-                var cancelContext = RequestContextMocks.Create<QueryCancelResult>(_ => { });
-                await queryService.HandleCancelRequest(
-                    new QueryCancelParams { OwnerUri = Constants.OwnerUri },
-                    cancelContext.Object);
-                await queryService.WorkTask;
-                await WaitUntil(() => events.Completions == 1);
-
-                Assert.Multiple(() =>
-                {
-                    Assert.That(queryService.ActiveQueries[Constants.OwnerUri].HasCancelled, Is.True,
-                        "STS records the cancellation request");
-                    Assert.That(queryService.WorkTask.IsCompletedSuccessfully, Is.True,
-                        "cancellation releases the pre-execution connection wait");
-                    Assert.That(events.Completions, Is.EqualTo(1),
-                        "the accepted query receives exactly one terminal event");
-                });
-            }
-            finally
-            {
-                // Release the abandoned underlying task without introducing an unobserved failure.
-                stalledSessionOptions.TrySetResult(null);
-                if (queryService.WorkTask != null)
-                {
-                    await queryService.WorkTask;
-                }
-            }
+                Assert.That(connectionToken.IsCancellationRequested, Is.True);
+                Assert.That(queryService.ActiveQueries[Constants.OwnerUri].HasCancelled, Is.True);
+                Assert.That(queryService.WorkTask.IsCompletedSuccessfully, Is.True);
+                Assert.That(events.Completions, Is.EqualTo(1), "the accepted query receives exactly one terminal event");
+            });
         }
 
         /// <summary>
@@ -248,7 +237,7 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.QueryExecution
                 .OutCallback((string owner, out ConnectionInfo connInfo) => connInfo = ci)
                 .Returns(true);
             connectionService
-                .Setup(s => s.GetOrOpenConnection(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>()))
+                .Setup(s => s.GetOrOpenConnection(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                 .Returns(() =>
                 {
                     // The driver surfaces the user's cancellation as an ordinary exception.

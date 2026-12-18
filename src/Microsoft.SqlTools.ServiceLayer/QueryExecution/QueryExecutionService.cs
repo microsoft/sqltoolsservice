@@ -1940,9 +1940,8 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
                                         helper.SetImplicitTransactionString, helper.SetQuotedIdentifierString);
             }
 
-            DbConnection dbConnection = await ConnectionService
-                .GetOrOpenConnection(connection.OwnerUri, ConnectionType.Default)
-                .WaitAsync(cancellationToken);
+            DbConnection dbConnection = await ConnectionService.GetOrOpenConnection(connection.OwnerUri,
+                ConnectionType.Default, alwaysPersistSecurity: false, cancellationToken: cancellationToken);
             ReliableSqlConnection reliableSqlConnection = dbConnection as ReliableSqlConnection;
             if (reliableSqlConnection != null)
             {

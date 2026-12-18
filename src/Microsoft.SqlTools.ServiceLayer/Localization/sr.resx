@@ -500,6 +500,10 @@
     <value>A commit task is in progress. Please wait for completion.</value>
     <comment></comment>
   </data>
+  <data name="EditDataCommitOutcomeUnknown" xml:space="preserve">
+    <value>The edit was cancelled after the command started. Changes may have been saved. Reload the table before making more edits.</value>
+    <comment></comment>
+  </data>
   <data name="EditDataComputedColumnPlaceholder" xml:space="preserve">
     <value>&lt;auto-generated&gt;</value>
     <comment></comment>

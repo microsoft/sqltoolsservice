@@ -647,6 +647,14 @@ namespace Microsoft.SqlTools.ServiceLayer
             }
         }
 
+        public static string EditDataCommitOutcomeUnknown
+        {
+            get
+            {
+                return Keys.GetString(Keys.EditDataCommitOutcomeUnknown);
+            }
+        }
+
         public static string EditDataComputedColumnPlaceholder
         {
             get
@@ -11329,6 +11337,9 @@ namespace Microsoft.SqlTools.ServiceLayer
 
 
             public const string EditDataCommitInProgress = "EditDataCommitInProgress";
+
+
+            public const string EditDataCommitOutcomeUnknown = "EditDataCommitOutcomeUnknown";
 
 
             public const string EditDataComputedColumnPlaceholder = "EditDataComputedColumnPlaceholder";
