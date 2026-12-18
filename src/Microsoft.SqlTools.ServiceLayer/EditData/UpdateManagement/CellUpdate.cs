@@ -67,8 +67,8 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData.UpdateManagement
                 }
                 else if (columnType == typeof(DateTimeOffset))
                 {
-                    Value = DateTimeOffset.Parse(valueAsString, CultureInfo.CurrentCulture);
-                    ValueAsString = Value.ToString();
+                    Value = DateTimeOffset.Parse(valueAsString, GetDateFormatProvider(valueAsString));
+                    ValueAsString = FormatDateValue((DateTimeOffset)Value, YearFirstDateTimeOffsetFormat);
                 }
                 else if (columnType == typeof(bool))
                 {
@@ -80,9 +80,10 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData.UpdateManagement
                     // Attempt to go straight to the destination type, if we know what it is, otherwise
                     // leave it as a string
                     Value = columnType != null
-                        ? Convert.ChangeType(valueAsString, columnType, CultureInfo.CurrentCulture)
+                        ? Convert.ChangeType(valueAsString, columnType,
+                            columnType == typeof(DateTime) ? GetDateFormatProvider(valueAsString) : CultureInfo.CurrentCulture)
                         : valueAsString;
-                    ValueAsString = Value.ToString();
+                    ValueAsString = Value is DateTime dateTime ? FormatDateValue(dateTime, YearFirstDateTimeFormat) : Value.ToString();
                 }
             }
             catch (FormatException fe)
@@ -93,6 +94,50 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData.UpdateManagement
                 throw new FormatException(SR.EditDataInvalidFormat(column.ColumnName, ToSqlScript.FormatColumnType(column)), fe);
             }
         }
+
+        /// <summary>
+        /// The results grid shows dates as yyyy-MM-dd in the Gregorian calendar whatever the OS culture.
+        /// When the current culture formats dates in another calendar (e.g. Thai Buddhist for th-TH), a
+        /// value in that form is read with the invariant culture; the current culture would read 2026 as
+        /// a year in its own calendar. Values in any other form, and every value when the current culture
+        /// formats dates in the Gregorian calendar, are read with the current culture, as before. That
+        /// culture reads the year the same way and also reads its own year-first format, such as en-CA's
+        /// "2026-12-18 1:05:23 p.m.", which the invariant culture rejects.
+        /// </summary>
+        private static IFormatProvider GetDateFormatProvider(string valueAsString)
+        {
+            if (CultureInfo.CurrentCulture.DateTimeFormat.Calendar is GregorianCalendar)
+            {
+                return CultureInfo.CurrentCulture;
+            }
+
+            ReadOnlySpan<char> value = valueAsString.AsSpan().TrimStart();
+            bool startsWithYear = value.Length > 4 && char.IsAsciiDigit(value[0]) && char.IsAsciiDigit(value[1])
+                && char.IsAsciiDigit(value[2]) && char.IsAsciiDigit(value[3]) && value[4] == '-';
+            return startsWithYear ? CultureInfo.InvariantCulture : CultureInfo.CurrentCulture;
+        }
+
+        /// <summary>
+        /// Shows an edited date in the Gregorian calendar, like the rest of the grid. When the current
+        /// culture formats dates in the Gregorian calendar, the value keeps that culture's usual format.
+        /// Otherwise it's written year first with the invariant culture, the form
+        /// <see cref="GetDateFormatProvider"/> reads with the invariant culture, so editing the cell again
+        /// gives the same date.
+        /// </summary>
+        /// <remarks>
+        /// The check is on DateTimeFormat.Calendar, the calendar dates are formatted in, not on
+        /// CultureInfo.Calendar. CommandOptions.LocaleSetter builds the culture from VS Code's display
+        /// language and gives it the OS date format, so with English VS Code and Saudi regional settings,
+        /// CultureInfo.Calendar is Gregorian while dates are formatted in the Hijri calendar.
+        /// </remarks>
+        private static string FormatDateValue(IFormattable value, string yearFirstFormat) =>
+            CultureInfo.CurrentCulture.DateTimeFormat.Calendar is GregorianCalendar
+                ? value.ToString(null, CultureInfo.CurrentCulture)
+                : value.ToString(yearFirstFormat, CultureInfo.InvariantCulture);
+
+        private const string YearFirstDateTimeFormat = "yyyy-MM-dd HH:mm:ss.FFFFFFF";
+
+        private const string YearFirstDateTimeOffsetFormat = "yyyy-MM-dd HH:mm:ss.FFFFFFF zzz";
 
         #region Properties
 

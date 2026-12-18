@@ -9,6 +9,7 @@ using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Data.SqlTypes;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using Microsoft.SqlTools.ServiceLayer.QueryExecution.Contracts;
@@ -446,7 +447,10 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution.DataStorage
                     formatString = $"{DateFormatString} {TimeFormatString}";
                 }
 
-                return dt.ToString(formatString);
+                // Invariant culture so the value is always shown in the Gregorian calendar with ':'
+                // separators, as SQL Server stores it. The OS culture's calendar (e.g. Hijri for
+                // ar-SA, Buddhist for th-TH) would otherwise change the year, month and day.
+                return dt.ToString(formatString, CultureInfo.InvariantCulture);
 
             });
         }
@@ -477,7 +481,7 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution.DataStorage
                     formatString += $".{millisecondString}";
                 }
                 formatString += " zzz";
-                return dt.ToString(formatString);
+                return dt.ToString(formatString, CultureInfo.InvariantCulture);
             });
         }
 

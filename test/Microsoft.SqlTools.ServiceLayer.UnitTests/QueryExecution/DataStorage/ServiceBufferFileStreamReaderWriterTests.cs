@@ -9,6 +9,7 @@ using System;
 using System.Collections.Generic;
 using System.Data.SqlTypes;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -467,6 +468,46 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.QueryExecution.DataStorage
 
                 // Make sure the display value has a time string with no millisecond and a time zone
                 Assert.True(GetDateTimeOffset0Regex().IsMatch(displayValue));
+            }
+        }
+
+        /// <summary>
+        /// Dates are shown as SQL Server stores them, in the Gregorian calendar, whatever the
+        /// calendar or time separator of the OS culture (Hijri for ar-SA, Thai Buddhist for th-TH,
+        /// Persian for fa-IR, '.' between hours and minutes for fi-FI).
+        /// </summary>
+        [TestCase("ar-SA")]
+        [TestCase("th-TH")]
+        [TestCase("fa-IR")]
+        [TestCase("fi-FI")]
+        [TestCase("en-US")]
+        public void DateTimeDisplayValuesIgnoreCultureCalendar(string cultureName)
+        {
+            CultureInfo originalCulture = CultureInfo.CurrentCulture;
+            try
+            {
+                CultureInfo.CurrentCulture = new CultureInfo(cultureName);
+                var value = new DateTime(2026, 12, 18, 13, 5, 23, 123);
+
+                var dateColumn = new DbColumnWrapper(new TestDbColumn { DataTypeName = "date" });
+                string dateDisplay = VerifyReadWrite(sizeof(long) + 1, value, (writer, val) => writer.WriteDateTime(val),
+                    (reader, rowId) => reader.ReadDateTime(0, rowId, dateColumn));
+                Assert.AreEqual("2026-12-18", dateDisplay);
+
+                var dateTime2Column = new DbColumnWrapper(new TestDbColumn { DataTypeName = "datetime2", NumericScale = 3 });
+                string dateTime2Display = VerifyReadWrite(sizeof(long) + 1, value, (writer, val) => writer.WriteDateTime(val),
+                    (reader, rowId) => reader.ReadDateTime(0, rowId, dateTime2Column));
+                Assert.AreEqual("2026-12-18 13:05:23.123", dateTime2Display);
+
+                var offsetValue = new DateTimeOffset(value, TimeSpan.FromHours(3));
+                var offsetColumn = new DbColumnWrapper(new TestDbColumn { DataTypeName = "datetimeoffset", NumericScale = 0 });
+                string offsetDisplay = VerifyReadWrite(sizeof(long) * 2 + 1, offsetValue, (writer, val) => writer.WriteDateTimeOffset(val),
+                    (reader, rowId) => reader.ReadDateTimeOffset(0, rowId, offsetColumn));
+                Assert.AreEqual("2026-12-18 13:05:23 +03:00", offsetDisplay);
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = originalCulture;
             }
         }
 
