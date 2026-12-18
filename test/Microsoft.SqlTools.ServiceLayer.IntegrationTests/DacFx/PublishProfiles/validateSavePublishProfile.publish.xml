@@ -10,6 +10,12 @@
     <VerifyDeployment>False</VerifyDeployment>
     <ExcludeViews>True</ExcludeViews>
     <ProfileVersionNumber>1</ProfileVersionNumber>
+    <AllowDropBlockingAssemblies>False</AllowDropBlockingAssemblies>
+    <DropObjectsNotInSource>False</DropObjectsNotInSource>
+    <DropPermissionsNotInSource>False</DropPermissionsNotInSource>
+    <DropRoleMembersNotInSource>False</DropRoleMembersNotInSource>
+    <IgnoreKeywordCasing>True</IgnoreKeywordCasing>
+    <IgnoreSemicolonBetweenStatements>True</IgnoreSemicolonBetweenStatements>
   </PropertyGroup>
   <ItemGroup>
     <SqlCmdVariable Include="testvar">

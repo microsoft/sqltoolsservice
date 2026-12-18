@@ -13,6 +13,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
+using System.Xml.Linq;
 
 namespace Microsoft.SqlTools.SqlCore.DacFx.Contracts
 {
@@ -161,42 +162,89 @@ namespace Microsoft.SqlTools.SqlCore.DacFx.Contracts
         }
 
         /// <summary>
+        /// Options that <see cref="InitializeFromProfile"/> reads as a value other than the DacFx default
+        /// when a publish profile doesn't name them, matching SSMS. DacProfile.Save leaves out every option
+        /// that has its DacFx default value, so <see cref="WriteOptionsThatProfilesDefaultDifferently"/>
+        /// writes these explicitly, or a saved profile would load with a different value.
+        /// </summary>
+        private static readonly (string Name, bool ValueWhenMissing)[] ProfileOptionsWithOverriddenDefaults =
+        {
+            (nameof(DacDeployOptions.AllowDropBlockingAssemblies), true),
+            (nameof(DacDeployOptions.AllowIncompatiblePlatform), true),
+            (nameof(DacDeployOptions.DropObjectsNotInSource), true),
+            (nameof(DacDeployOptions.DropPermissionsNotInSource), true),
+            (nameof(DacDeployOptions.DropRoleMembersNotInSource), true),
+            (nameof(DacDeployOptions.IgnoreKeywordCasing), false),
+            (nameof(DacDeployOptions.IgnoreSemicolonBetweenStatements), false),
+        };
+
+        /// <summary>
         /// Initialize deployment options from the options in a publish profile.xml
         /// </summary>
         public Task InitializeFromProfile(DacDeployOptions options, string profilePath)
         {
             string contents = File.ReadAllText(profilePath);
-            if (!contents.Contains("<AllowDropBlockingAssemblies>"))
+            foreach ((string name, bool valueWhenMissing) in ProfileOptionsWithOverriddenDefaults)
             {
-                options.AllowDropBlockingAssemblies = true;
-            }
-            if (!contents.Contains("<AllowIncompatiblePlatform>"))
-            {
-                options.AllowIncompatiblePlatform = true;
-            }
-            if (!contents.Contains("<DropObjectsNotInSource>"))
-            {
-                options.DropObjectsNotInSource = true;
-            }
-            if (!contents.Contains("<DropPermissionsNotInSource>"))
-            {
-                options.DropPermissionsNotInSource = true;
-            }
-            if (!contents.Contains("<DropRoleMembersNotInSource>"))
-            {
-                options.DropRoleMembersNotInSource = true;
-            }
-            if (!contents.Contains("<IgnoreKeywordCasing>"))
-            {
-                options.IgnoreKeywordCasing = false;
-            }
-            if (!contents.Contains("<IgnoreSemicolonBetweenStatements>"))
-            {
-                options.IgnoreSemicolonBetweenStatements = false;
+                if (!contents.Contains($"<{name}>"))
+                {
+                    typeof(DacDeployOptions).GetProperty(name).SetValue(options, valueWhenMissing);
+                }
             }
 
             SetOptions(options);
             return Task.CompletedTask;
+        }
+
+        /// <summary>
+        /// Writes the options that <see cref="InitializeFromProfile"/> reads differently from DacFx when they
+        /// are missing, so that a profile saved with DacProfile.Save loads with the values it was saved with.
+        /// For example DacProfile.Save leaves out DropObjectsNotInSource when it is False (the DacFx default),
+        /// and InitializeFromProfile would then read it as True.
+        /// </summary>
+        /// <param name="profilePath">The profile that DacProfile.Save wrote</param>
+        /// <param name="options">The options that were saved</param>
+        public static void WriteOptionsThatProfilesDefaultDifferently(string profilePath, DacDeployOptions options)
+        {
+            XDocument profile = XDocument.Load(profilePath, LoadOptions.PreserveWhitespace);
+            XElement propertyGroup = profile.Root?.Elements().FirstOrDefault(e => e.Name.LocalName == "PropertyGroup");
+            if (propertyGroup == null)
+            {
+                return;
+            }
+
+            XNamespace ns = propertyGroup.Name.Namespace;
+            // Keep DacFx's layout: insert before the closing tag, with the indentation of the existing options.
+            XText closingIndent = propertyGroup.LastNode as XText;
+            string optionIndent = propertyGroup.Elements().Any()
+                ? (propertyGroup.Elements().First().PreviousNode as XText)?.Value ?? string.Empty
+                : string.Empty;
+            bool changed = false;
+
+            foreach ((string name, _) in ProfileOptionsWithOverriddenDefaults)
+            {
+                if (propertyGroup.Elements(ns + name).Any())
+                {
+                    continue;
+                }
+
+                bool value = (bool)typeof(DacDeployOptions).GetProperty(name).GetValue(options);
+                var option = new XElement(ns + name, value ? "True" : "False");
+                if (closingIndent != null)
+                {
+                    closingIndent.AddBeforeSelf(new XText(optionIndent), option);
+                }
+                else
+                {
+                    propertyGroup.Add(option);
+                }
+                changed = true;
+            }
+
+            if (changed)
+            {
+                profile.Save(profilePath, SaveOptions.DisableFormatting);
+            }
         }
         /// <summary>
         /// Initializes the BooleanOptionsDictionary by reflecting over all boolean properties of DacDeployOptions.

@@ -385,6 +385,7 @@ namespace Microsoft.SqlTools.ServiceLayer.DacFx
                         }
                     }
                     profile.Save(parameters.ProfilePath);
+                    DeploymentOptions.WriteOptionsThatProfilesDefaultDifferently(parameters.ProfilePath, profile.DeployOptions);
                 }
             }, requestContext);
 
