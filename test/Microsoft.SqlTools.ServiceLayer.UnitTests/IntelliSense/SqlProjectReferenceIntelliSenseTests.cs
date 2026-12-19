@@ -295,6 +295,35 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.IntelliSense
                 "listTables also reads sys.tables.name from the master reference");
         }
 
+        /// <summary>
+        /// A column of another database's dacpac counts too, such as [OtherDb].dbo.b.description read
+        /// next to dbo.a.description. DacQueryScopes leaves other-database objects out.
+        /// </summary>
+        [Test]
+        public void FilesUseAnotherSameNamedObject_SeesColumnsOfOtherDatabaseReferences()
+        {
+            string dacpacPath = Path.Combine(workingDirectory, "Other.dacpac");
+            ProjectReferenceResolverTests.SaveDacpac(dacpacPath, "CREATE TABLE [dbo].[b] ([id] INT NOT NULL, [description] NVARCHAR(50) NULL);");
+            string projectPath = CreateProject("Main");
+            string projectDir = Path.GetDirectoryName(projectPath)!;
+            SqlProject project = SqlProject.OpenProject(projectPath);
+            project.Properties.TargetSqlPlatform = SqlPlatforms.Sql160;
+            project.SqlObjectScripts.Add(new SqlObjectScript("a.sql"), "CREATE TABLE [dbo].[a] ([id] INT NOT NULL, [description] NVARCHAR(50) NULL);");
+            project.SqlObjectScripts.Add(new SqlObjectScript("getA.sql"), "CREATE PROCEDURE [dbo].[getA] AS SELECT [description] FROM [dbo].[a];");
+            project.SqlObjectScripts.Add(new SqlObjectScript("copyOtherBToA.sql"),
+                "CREATE PROCEDURE [dbo].[copyOtherBToA] AS INSERT [dbo].[a] ([id], [description]) SELECT [id], [description] FROM [OtherDb].[dbo].[b];");
+            project.DatabaseReferences.Add(new DacpacReference(RelativeTo(projectPath, dacpacPath), suppressMissingDependencies: false, "OtherDb"));
+
+            using TSqlModel model = TSqlModelBuilder.LoadModel(SqlProject.OpenProject(projectPath));
+            var provider = new TSqlModelMetadataProvider(model, "Main");
+            Assert.IsEmpty(ProjectReferenceLoader.ApplyReferences(model, provider, Resolve(projectPath)));
+            string[] Files(params string[] names) => names.Select(n => Path.Combine(projectDir, n)).ToArray();
+
+            Assert.That(provider.FilesUseAnotherSameNamedObject("dbo.a.description", Files("a.sql", "getA.sql")), Is.False);
+            Assert.That(provider.FilesUseAnotherSameNamedObject("dbo.a.description", Files("a.sql", "getA.sql", "copyOtherBToA.sql")), Is.True,
+                "copyOtherBToA also reads [OtherDb].dbo.b.description");
+        }
+
         private string CreateProject(string name)
         {
             string projectPath = Path.Combine(workingDirectory, name, name + ".sqlproj");

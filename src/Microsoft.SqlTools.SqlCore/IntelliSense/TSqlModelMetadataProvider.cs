@@ -742,8 +742,10 @@ namespace Microsoft.SqlTools.SqlCore.IntelliSense
         /// the column <c>dbo.Orders.Status</c>, the table <c>sales.Status</c> or a column of
         /// <c>dbo.Status</c> itself named <c>Status</c>.
         /// Objects of referenced databases and system objects count when the model has them (a dacpac
-        /// reference, or a master reference for <c>sys</c> views). Extended properties follow the
-        /// rename and don't count, but the objects they describe do.
+        /// reference, or a master reference for <c>sys</c> views), and so does another database's
+        /// object that a file names, such as <c>[OtherDb].dbo.b.description</c>, with the database
+        /// name. Extended properties follow the rename and don't count, but the objects they
+        /// describe do.
         /// </summary>
         /// <param name="fullName">Full name of the column or object being renamed.</param>
         /// <param name="filePaths">The files the rename would change.</param>
@@ -784,6 +786,14 @@ namespace Microsoft.SqlTools.SqlCore.IntelliSense
                     return true;
             }
 
+            // Another database's objects, such as [OtherDb].dbo.b.description, are never the renamed
+            // object. The database name counts too: rename would rewrite it as well.
+            foreach (IEnumerable<string> otherDatabaseName in GetOtherDatabaseNamesUsedByFiles(filePaths))
+            {
+                if (otherDatabaseName.Any(part => string.Equals(part, name, StringComparison.OrdinalIgnoreCase)))
+                    return true;
+            }
+
             return false;
         }
 
@@ -806,7 +816,34 @@ namespace Microsoft.SqlTools.SqlCore.IntelliSense
         /// Everything the user-defined objects of <paramref name="filePaths"/> are or use: see
         /// <see cref="GetObjectAndWhatItUses"/>.
         /// </summary>
-        private IEnumerable<TSqlObject> GetObjectsUsedByFiles(IEnumerable<string> filePaths)
+        private IEnumerable<TSqlObject> GetObjectsUsedByFiles(IEnumerable<string> filePaths) =>
+            GetObjectsDefinedInFiles(filePaths).SelectMany(GetObjectAndWhatItUses);
+
+        /// <summary>
+        /// The names, database name included, of the other-database objects that the user-defined
+        /// objects of <paramref name="filePaths"/> and their children reference, such as
+        /// <c>[OtherDb].[dbo].[b].[description]</c>. DacFx records these references by name and
+        /// doesn't resolve them to model objects, so <see cref="TSqlObject.GetReferenced(DacExternalQueryScopes)"/>
+        /// doesn't return them.
+        /// </summary>
+        private IEnumerable<IEnumerable<string>> GetOtherDatabaseNamesUsedByFiles(IEnumerable<string> filePaths)
+        {
+            foreach (TSqlObject obj in GetObjectsDefinedInFiles(filePaths))
+            {
+                foreach (TSqlObject user in new[] { obj }.Concat(obj.GetChildren(DacQueryScopes.All)))
+                {
+                    foreach (ModelRelationshipInstance reference in user.GetReferencedRelationshipInstances(DacExternalQueryScopes.All))
+                    {
+                        ObjectIdentifier? referenced = reference.ObjectName;
+                        if (referenced?.ExternalParts != null && referenced.ExternalParts.Count > 0)
+                            yield return referenced.ExternalParts.Concat(referenced.Parts ?? (IEnumerable<string>)Array.Empty<string>());
+                    }
+                }
+            }
+        }
+
+        /// <summary>The user-defined objects whose source is one of <paramref name="filePaths"/>.</summary>
+        private IEnumerable<TSqlObject> GetObjectsDefinedInFiles(IEnumerable<string> filePaths)
         {
             var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (string path in filePaths)
@@ -819,11 +856,8 @@ namespace Microsoft.SqlTools.SqlCore.IntelliSense
             foreach (TSqlObject obj in _model.GetObjects(DacQueryScopes.UserDefined))
             {
                 string? source = GetFullPathOrNull(obj.GetSourceInformation()?.SourceName);
-                if (source == null || !files.Contains(source))
-                    continue;
-
-                foreach (TSqlObject used in GetObjectAndWhatItUses(obj))
-                    yield return used;
+                if (source != null && files.Contains(source))
+                    yield return obj;
             }
         }
 
@@ -842,7 +876,8 @@ namespace Microsoft.SqlTools.SqlCore.IntelliSense
         /// <summary>
         /// <paramref name="obj"/>, its children (such as a table's columns), and everything they
         /// reference in any scope: tables, columns, schemas, data types, and objects of referenced
-        /// databases.
+        /// databases. Another database's objects aren't resolved, so they aren't among them: see
+        /// <see cref="GetOtherDatabaseNamesUsedByFiles"/>.
         /// </summary>
         private static IEnumerable<TSqlObject> GetObjectAndWhatItUses(TSqlObject obj)
         {

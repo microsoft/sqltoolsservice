@@ -2775,6 +2775,52 @@ END
                 $"sales.Customers.CustomerId must not be renamed. Keys: {string.Join(", ", files)}");
         }
 
+        [Test]
+        public async Task HandleRenameRequest_Column_RenamesAStringLiteralAliasThatPassesItOn()
+        {
+            // The view names its output column with a string literal. The rename follows the view's
+            // CustomerId column to the procedure that reads it, so the literal must change too, or the
+            // procedure would read a column the view no longer has.
+            const string viewScript =
+                "CREATE VIEW dbo.CustomerIds\n" +
+                "AS\n" +
+                "    SELECT CustomerId AS 'CustomerId' FROM dbo.Customers;";
+            const string readerScript =
+                "CREATE PROCEDURE dbo.ListCustomerIds\n" +
+                "AS\n" +
+                "    SELECT CustomerId FROM dbo.CustomerIds;";
+            AddProjectFiles(("Views/CustomerIds.sql", viewScript), ("StoredProcedures/ListCustomerIds.sql", readerScript));
+
+            SqlSymbolRenameResponse result = null;
+            var ctx = new Mock<RequestContext<SqlSymbolRenameResponse>>();
+            ctx.Setup(rc => rc.SendResult(It.IsAny<SqlSymbolRenameResponse>()))
+               .Returns<SqlSymbolRenameResponse>(r => { result = r; return Task.FromResult(0); });
+
+            // Cursor on "CustomerId" in Customers.sql line 1: "    CustomerId INT PRIMARY KEY,"
+            await _langService.HandleSqlRenameRequest(
+                new SqlSymbolRenameParams
+                {
+                    TextDocument = new TextDocumentIdentifier { Uri = GetFileUri("Tables/Customers.sql") },
+                    Position = new Position { Line = 1, Character = 6 },
+                    NewName = "ClientId"
+                },
+                ctx.Object);
+
+            Assert.That(result, Is.Not.Null);
+            Assert.That(result.Message, Is.Null, $"Rename should not be refused. Got: {result.Message}");
+            var files = result.Changes.Keys.ToList();
+            Assert.That(files.Any(f => f.EndsWith("/ListCustomerIds.sql", StringComparison.OrdinalIgnoreCase)), Is.True,
+                $"The procedure reads the view's CustomerId column. Keys: {string.Join(", ", files)}");
+            string viewKey = files.Single(f => f.EndsWith("/CustomerIds.sql", StringComparison.OrdinalIgnoreCase));
+            string[] viewLines = viewScript.Split('\n');
+            foreach (var edit in result.Changes[viewKey].OrderByDescending(e => e.Range.Start.Line).ThenByDescending(e => e.Range.Start.Character))
+            {
+                string line = viewLines[edit.Range.Start.Line];
+                viewLines[edit.Range.Start.Line] = line.Substring(0, edit.Range.Start.Character) + edit.NewText + line.Substring(edit.Range.End.Character);
+            }
+            Assert.That(viewLines[2], Is.EqualTo("    SELECT ClientId AS 'ClientId' FROM dbo.Customers;"));
+        }
+
         [TestCase("Tables/Shipments.sql", 3, 7, TestName = "Cursor on the OrderStatus column")]
         [TestCase("Tables/OrderStatus.sql", 0, 22, TestName = "Cursor on the OrderStatus table")]
         public async Task HandleRenameRequest_ColumnAndTableWithTheSameName_IsRefused(string file, int line, int character)
@@ -2793,22 +2839,7 @@ END
                 "    [ShipmentId] INT NOT NULL PRIMARY KEY,\n" +
                 "    [OrderStatus] INT NULL REFERENCES [dbo].[OrderStatus] ([Id])\n" +
                 ");";
-            var scripts = new[] { ("Tables/OrderStatus.sql", statusScript), ("Tables/Shipments.sql", shipmentsScript) };
-            foreach (var (path, script) in scripts)
-            {
-                string[] parts = path.Split('/');
-                _project.SqlObjectScripts.Add(new SqlObjectScript(Path.Combine(parts)), script);
-                string fullPath = Path.Combine(_projectDir, Path.Combine(parts));
-                _model.AddOrUpdateObjects(script, fullPath, new TSqlObjectOptions());
-                // As when the file is saved, so the provider knows the new tables.
-                _metadataProvider.UpdateForFileChange(fullPath, deleted: false);
-            }
-            LoadAllFilesIntoWorkspace();
-            foreach (var (path, script) in scripts)
-            {
-                _workspaceService.Workspace.GetFileBuffer(GetFileUri(path), script);
-            }
-            _langService.InitializeProjectFileContexts(scripts.Select(s => GetFileUri(s.Item1)).ToArray(), _contextKey, _databaseName);
+            AddProjectFiles(("Tables/OrderStatus.sql", statusScript), ("Tables/Shipments.sql", shipmentsScript));
 
             SqlSymbolRenameResponse result = null;
             var ctx = new Mock<RequestContext<SqlSymbolRenameResponse>>();
@@ -2829,6 +2860,88 @@ END
                 $"Changes: {string.Join(", ", result.Changes?.Keys ?? Enumerable.Empty<string>())}");
             Assert.That(result.Changes, Is.Null.Or.Empty, "Nothing should be renamed when the rename is refused");
             Assert.That(result.RefactorLogContent, Is.Null.Or.Empty, "No refactorlog entry should be written when the rename is refused");
+        }
+
+        // sales.Tally has a column named sales, which a procedure reads through an alias.
+        private const string SalesTallyScript =
+            "CREATE TABLE [sales].[Tally]\n" +
+            "(\n" +
+            "    [sales] INT NULL\n" +
+            ");";
+        private const string ReadTallyScript =
+            "CREATE PROCEDURE dbo.ReadTally\n" +
+            "AS\n" +
+            "    SELECT t.sales FROM [sales].[Tally] AS t;";
+
+        [Test]
+        public async Task HandleReferencesRequest_SchemaQualifierWithASameNamedColumn_FindsTheSchema()
+        {
+            // With the cursor on the schema qualifier, the name is the schema, so Find All References
+            // returns the schema's references, not the column's.
+            AddProjectFiles(("Tables/SalesTally.sql", SalesTallyScript), ("StoredProcedures/ReadTally.sql", ReadTallyScript));
+
+            // Cursor on "sales" in "CREATE TABLE [sales].[Tally]".
+            List<string> files = await FindReferenceFiles("Tables/SalesTally.sql", 0, 15);
+
+            Assert.That(files.Any(f => f.EndsWith("/Schemas/sales.sql", StringComparison.OrdinalIgnoreCase)), Is.True,
+                $"The schema's definition. Found: {string.Join(", ", files)}");
+            Assert.That(files.Any(f => f.EndsWith("/SalesCustomers.sql", StringComparison.OrdinalIgnoreCase)), Is.True,
+                $"Another table in the schema. Found: {string.Join(", ", files)}");
+        }
+
+        [Test]
+        public async Task HandleReferencesRequest_ColumnNamedLikeASchema_FindsTheColumn()
+        {
+            // With the cursor on the column in t.sales, the name is the column sales.Tally.sales, even
+            // though a schema has its name.
+            AddProjectFiles(("Tables/SalesTally.sql", SalesTallyScript), ("StoredProcedures/ReadTally.sql", ReadTallyScript));
+
+            // Cursor on "sales" in "    SELECT t.sales FROM".
+            List<string> files = await FindReferenceFiles("StoredProcedures/ReadTally.sql", 2, 15);
+
+            Assert.That(files.Any(f => f.EndsWith("/SalesTally.sql", StringComparison.OrdinalIgnoreCase)), Is.True,
+                $"The column's definition. Found: {string.Join(", ", files)}");
+            Assert.That(files.Any(f => f.EndsWith("/ReadTally.sql", StringComparison.OrdinalIgnoreCase)), Is.True,
+                $"The procedure that reads it. Found: {string.Join(", ", files)}");
+            Assert.That(files.Any(f => f.EndsWith("/Schemas/sales.sql", StringComparison.OrdinalIgnoreCase) ||
+                                       f.EndsWith("/SalesCustomers.sql", StringComparison.OrdinalIgnoreCase)), Is.False,
+                $"The schema's references aren't the column's. Found: {string.Join(", ", files)}");
+        }
+
+        /// <summary>Adds files to the project, its model and the workspace, as when they are saved.</summary>
+        private void AddProjectFiles(params (string Path, string Script)[] files)
+        {
+            foreach (var (path, script) in files)
+            {
+                string[] parts = path.Split('/');
+                _project.SqlObjectScripts.Add(new SqlObjectScript(Path.Combine(parts)), script);
+                string fullPath = Path.Combine(_projectDir, Path.Combine(parts));
+                _model.AddOrUpdateObjects(script, fullPath, new TSqlObjectOptions());
+                _metadataProvider.UpdateForFileChange(fullPath, deleted: false);
+            }
+            LoadAllFilesIntoWorkspace();
+            foreach (var (path, script) in files)
+            {
+                _workspaceService.Workspace.GetFileBuffer(GetFileUri(path), script);
+            }
+            _langService.InitializeProjectFileContexts(files.Select(f => GetFileUri(f.Path)).ToArray(), _contextKey, _databaseName);
+        }
+
+        /// <summary>Runs Find All References at a position and returns the distinct file URIs it found.</summary>
+        private async Task<List<string>> FindReferenceFiles(string file, int line, int character)
+        {
+            WsLocation[] result = null;
+            var ctx = new Mock<RequestContext<WsLocation[]>>();
+            ctx.Setup(rc => rc.SendResult(It.IsAny<WsLocation[]>()))
+               .Returns<WsLocation[]>(r => { result = r; return Task.FromResult(0); });
+            await _langService.HandleReferencesRequest(
+                new ReferencesParams
+                {
+                    TextDocument = new TextDocumentIdentifier { Uri = GetFileUri(file) },
+                    Position = new Position { Line = line, Character = character }
+                },
+                ctx.Object);
+            return (result ?? Array.Empty<WsLocation>()).Select(l => l.Uri).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         }
 
         // ── Move to Schema (sql/moveToSchema) ────────────────────────────────
@@ -3311,6 +3424,35 @@ END
             Assert.That(locations.Count, Is.EqualTo(1), "Only the @level1name literal should match");
             // Inner text only — the N'...' quoting is left intact by the rename.
             Assert.That(MatchedText(sql, locations[0]), Is.EqualTo("Customers"));
+        }
+
+        [Test]
+        public void FindNameLocationsInFile_MatchesStringLiteralColumnAliases_NotOtherLiterals()
+        {
+            // A string-literal alias names an output column the way an identifier alias does, so a
+            // rename that changes the column it passes on changes the alias too. Other literals stay.
+            const string sql =
+                "CREATE VIEW dbo.v AS SELECT description AS 'description' FROM dbo.a;\n" +
+                "GO\n" +
+                "CREATE VIEW dbo.w AS SELECT N'description' = description, N'description' AS note FROM dbo.a;";
+            string path = WriteTempSql(sql);
+
+            var locations = RenameScriptDomHelper.FindNameLocationsInFile(path, "description").ToList();
+
+            Assert.That(locations.Select(l => MatchedText(sql, l)), Is.All.EqualTo("description"));
+            Assert.That(locations.Select(l => (l.Range.Start.Line, l.Range.Start.Character)),
+                Is.EquivalentTo(new[] { (0, 28), (0, 44), (2, 30), (2, 45) }),
+                "The column and the alias in each view, not the literal value aliased as note");
+        }
+
+        [TestCase(0, 9, false, TestName = "IsCursorOnQualifier: the column in t.sales")]
+        [TestCase(0, 7, true, TestName = "IsCursorOnQualifier: the alias in t.sales")]
+        [TestCase(0, 22, true, TestName = "IsCursorOnQualifier: the schema in [sales] . [Tally]")]
+        [TestCase(0, 34, false, TestName = "IsCursorOnQualifier: the table in [sales] . [Tally]")]
+        public void IsCursorOnQualifier_IsTrueForANameFollowedByADot(int line, int character, bool expected)
+        {
+            const string sql = "SELECT t.sales FROM [sales] . [Tally] AS t;";
+            Assert.That(RenameScriptDomHelper.IsCursorOnQualifier(sql, line, character), Is.EqualTo(expected));
         }
 
         [Test]

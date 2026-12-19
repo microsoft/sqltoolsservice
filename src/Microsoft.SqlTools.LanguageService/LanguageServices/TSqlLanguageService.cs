@@ -2220,11 +2220,14 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
                 qualifiedName = objectName ?? tokenText;
             }
 
-            // A name that is still unqualified is a column (e.g. "description"). Same-named
-            // columns in other tables would all match it, so pin it to the one column this file
-            // defines or references (e.g. "dbo.a.description"). If the file doesn't single one out,
-            // keep the old behavior for Find All References and let rename refuse.
-            if (qualifiedName.IndexOf('.') < 0)
+            // A name that is still unqualified is a column (e.g. "description"), unless it qualifies
+            // another name, as the schema does in sales.t, even when a column has its name, as in
+            // CREATE TABLE sales.t (sales INT). Same-named columns in other tables would all match
+            // it, so pin it to the one column this file defines or references (e.g.
+            // "dbo.a.description"). If the file doesn't single one out, keep the old behavior for
+            // Find All References and let rename refuse.
+            if (qualifiedName.IndexOf('.') < 0 &&
+                !RenameScriptDomHelper.IsCursorOnQualifier(scriptFile.Contents, line0, col0))
             {
                 string columnName = provider.ResolveUnqualifiedColumnName(
                     qualifiedName, scriptFile.FilePath, out bool isAmbiguousColumn);

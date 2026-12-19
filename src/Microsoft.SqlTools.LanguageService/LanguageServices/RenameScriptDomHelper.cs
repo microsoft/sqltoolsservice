@@ -170,6 +170,31 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
             return visitor.IsOnAlias;
         }
 
+        /// <summary>
+        /// Whether the name under the cursor qualifies another name: it is followed by a dot, as the
+        /// schema is in <c>sales.t</c> or the table in <c>t.Id</c>. Such a name is never a column.
+        /// </summary>
+        /// <param name="sqlText">The full text of the editor buffer.</param>
+        /// <param name="line0">0-based cursor line.</param>
+        /// <param name="col0">0-based cursor column.</param>
+        public static bool IsCursorOnQualifier(string sqlText, int line0, int col0)
+        {
+            if (string.IsNullOrEmpty(sqlText))
+                return false;
+
+            IList<TSqlParserToken> tokens = ParseTokens(sqlText);
+            if (tokens == null)
+                return false;
+
+            int index = FindTokenIndexAt(tokens, line0 + 1, col0 + 1);
+            if (index < 0)
+                return false;
+
+            int next = index + 1;
+            while (next < tokens.Count && IsTrivia(tokens[next])) next++;
+            return next < tokens.Count && tokens[next].TokenType == TSqlTokenType.Dot;
+        }
+
         private static TSql160Parser CreateParser() => new TSql160Parser(initialQuotedIdentifiers: true);
 
         /// <summary>Parses <paramref name="sqlText"/> and returns its token stream, or <c>null</c>.</summary>
@@ -318,13 +343,32 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
                     if (param.ParameterValue is StringLiteral literal &&
                         string.Equals(literal.Value, this.objectName, StringComparison.OrdinalIgnoreCase))
                     {
-                        // Emit only the inner text span, skipping the optional N prefix and the quotes,
-                        // so a rename rewrites the name and leaves the literal syntax intact.
-                        int offset = literal.IsNational ? 2 : 1;
-                        int innerLength = literal.FragmentLength - (literal.IsNational ? 3 : 2);
-                        AddSpan(literal.StartLine, literal.StartColumn + offset, innerLength);
+                        AddLiteralInnerSpan(literal);
                     }
                 }
+            }
+
+            public override void Visit(SelectScalarExpression node)
+            {
+                // A string-literal column alias (description AS 'description', or
+                // 'description' = description) names the output column as an identifier alias does,
+                // so it is renamed the same way. Other string literals are values and stay.
+                if (node.ColumnName?.ValueExpression is StringLiteral literal &&
+                    string.Equals(literal.Value, this.objectName, StringComparison.OrdinalIgnoreCase))
+                {
+                    AddLiteralInnerSpan(literal);
+                }
+            }
+
+            /// <summary>
+            /// Adds the inner text span of <paramref name="literal"/>, skipping the optional N prefix and
+            /// the quotes, so a rename rewrites the name and leaves the literal syntax intact.
+            /// </summary>
+            private void AddLiteralInnerSpan(StringLiteral literal)
+            {
+                int offset = literal.IsNational ? 2 : 1;
+                int innerLength = literal.FragmentLength - (literal.IsNational ? 3 : 2);
+                AddSpan(literal.StartLine, literal.StartColumn + offset, innerLength);
             }
 
             private static bool IsLevelNameRole(string role) =>
