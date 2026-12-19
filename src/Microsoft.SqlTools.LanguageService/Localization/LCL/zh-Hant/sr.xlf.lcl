@@ -10,11 +10,47 @@
     <Disp Icon="Expand" Expand="true" Disp="true" LocTbl="false" />
     <Item ItemId=";Xliff Resources" ItemType="0" PsrId="308" Leaf="false">
       <Disp Icon="Str" Disp="true" LocTbl="false" />
+      <Item ItemId=";DataverseFailoverPartnerUnsupported" ItemType="0" PsrId="308" Leaf="true">
+        <Str Cat="Text">
+          <Val><![CDATA[A Dataverse connection must target a single organization. Remove Failover Partner from the connection settings.]]></Val>
+          <Tgt Cat="Text" Stat="Loc" Orig="New">
+            <Val><![CDATA[Dataverse 連線必須以單一組織為目標。請從連線設定中移除容錯移轉夥伴。]]></Val>
+          </Tgt>
+        </Str>
+        <Disp Icon="Str" />
+      </Item>
       <Item ItemId=";ErrorEmptyStringReplacement" ItemType="0" PsrId="308" Leaf="true">
         <Str Cat="Text">
           <Val><![CDATA[Replacement of an empty string by an empty string.]]></Val>
           <Tgt Cat="Text" Stat="Loc" Orig="New">
             <Val><![CDATA[用空白字串取代空白字串。]]></Val>
+          </Tgt>
+        </Str>
+        <Disp Icon="Str" />
+      </Item>
+      <Item ItemId=";SqlTokenAudienceMismatch" ItemType="0" PsrId="308" Leaf="true">
+        <Str Cat="Text">
+          <Val><![CDATA[The requested token audience does not match the configured SQL resource or the selected Dataverse organization.]]></Val>
+          <Tgt Cat="Text" Stat="Loc" Orig="New">
+            <Val><![CDATA[要求的權杖對象與已設定的 SQL 資源或選取的 Dataverse 組織不相符。]]></Val>
+          </Tgt>
+        </Str>
+        <Disp Icon="Str" />
+      </Item>
+      <Item ItemId=";SqlTokenAudienceMissing" ItemType="0" PsrId="308" Leaf="true">
+        <Str Cat="Text">
+          <Val><![CDATA[A SQL token request must specify an audience.]]></Val>
+          <Tgt Cat="Text" Stat="Loc" Orig="New">
+            <Val><![CDATA[SQL 權杖要求必須指定對象。]]></Val>
+          </Tgt>
+        </Str>
+        <Disp Icon="Str" />
+      </Item>
+      <Item ItemId=";SqlTokenAudienceUnconfigured" ItemType="0" PsrId="308" Leaf="true">
+        <Str Cat="Text">
+          <Val><![CDATA[Configure a valid SQL resource for the selected cloud. In VS Code, check mssql.customEnvironment.sqlEndpoint. For standalone SQL Tools Service, check MSSQL_ENTRA_SQL_RESOURCE.]]></Val>
+          <Tgt Cat="Text" Stat="Loc" Orig="New">
+            <Val><![CDATA[請為選取的雲端設定有效的 SQL 資源。在 VS Code 中，檢查 mssql.customEnvironment.sqlEndpoint。若使用獨立的 SQL 工具服務，請檢查 MSSQL_ENTRA_SQL_RESOURCE。]]></Val>
           </Tgt>
         </Str>
         <Disp Icon="Str" />
