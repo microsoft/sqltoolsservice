@@ -350,19 +350,40 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
 
             public override void Visit(SelectScalarExpression node)
             {
-                // A string-literal alias that passes a column on under its own name (description AS
-                // 'description', or 'description' = t.description) names the output column the column
-                // rename follows, so it is renamed with it, as an identifier alias would be. An alias of
-                // any other expression (1 AS 'description') is a label of its own and stays, as do
-                // other string literals.
+                // A string-literal alias with the old name, over an expression that uses the name
+                // (description AS 'description', (description) AS 'description',
+                // 'description' = UPPER(t.description)), is renamed as an identifier alias would be: the
+                // rewrite changes the expression, and a view column the rename follows to its readers
+                // must keep the name they read. An alias of an expression that doesn't use the name
+                // (1 AS 'description') is a label of its own and stays, as do other string literals.
                 if (node.ColumnName?.ValueExpression is StringLiteral literal &&
                     string.Equals(literal.Value, this.objectName, StringComparison.OrdinalIgnoreCase) &&
-                    node.Expression is ColumnReferenceExpression column &&
-                    column.MultiPartIdentifier?.Identifiers?.Count > 0 &&
-                    string.Equals(column.MultiPartIdentifier.Identifiers[column.MultiPartIdentifier.Identifiers.Count - 1].Value,
-                        this.objectName, StringComparison.OrdinalIgnoreCase))
+                    node.Expression != null && UsesIdentifier(node.Expression, this.objectName))
                 {
                     AddLiteralInnerSpan(literal);
+                }
+            }
+
+            /// <summary>Whether <paramref name="fragment"/> contains an identifier named <paramref name="name"/>.</summary>
+            private static bool UsesIdentifier(TSqlFragment fragment, string name)
+            {
+                var finder = new IdentifierFinder(name);
+                fragment.Accept(finder);
+                return finder.Found;
+            }
+
+            private sealed class IdentifierFinder : TSqlFragmentVisitor
+            {
+                private readonly string name;
+
+                public IdentifierFinder(string name) => this.name = name;
+
+                public bool Found { get; private set; }
+
+                public override void Visit(Identifier node)
+                {
+                    if (string.Equals(node.Value, this.name, StringComparison.OrdinalIgnoreCase))
+                        Found = true;
                 }
             }
 

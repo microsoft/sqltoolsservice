@@ -2775,17 +2775,18 @@ END
                 $"sales.Customers.CustomerId must not be renamed. Keys: {string.Join(", ", files)}");
         }
 
-        [TestCase("ClientId", "    SELECT [ClientId] AS 'ClientId' FROM dbo.Customers;", TestName = "Literal alias renamed with the column")]
-        [TestCase("Client'Id", "    SELECT [Client'Id] AS 'Client''Id' FROM dbo.Customers;", TestName = "Literal alias renamed with an apostrophe doubled")]
-        public async Task HandleRenameRequest_Column_RenamesAStringLiteralAliasThatPassesItOn(string newName, string expectedViewLine)
+        [TestCase("[CustomerId] AS 'CustomerId'", "ClientId", "[ClientId] AS 'ClientId'", TestName = "Literal alias renamed with the column")]
+        [TestCase("[CustomerId] AS 'CustomerId'", "Client'Id", "[Client'Id] AS 'Client''Id'", TestName = "Literal alias renamed with an apostrophe doubled")]
+        [TestCase("([CustomerId]) AS 'CustomerId'", "ClientId", "([ClientId]) AS 'ClientId'", TestName = "Literal alias of a parenthesized column renamed")]
+        public async Task HandleRenameRequest_Column_RenamesAStringLiteralAliasThatPassesItOn(string selectItem, string newName, string expectedSelectItem)
         {
             // The view names its output column with a string literal. The rename follows the view's
             // CustomerId column to the procedure that reads it, so the literal must change too, or the
             // procedure would read a column the view no longer has.
-            const string viewScript =
+            string viewScript =
                 "CREATE VIEW dbo.CustomerIds\n" +
                 "AS\n" +
-                "    SELECT [CustomerId] AS 'CustomerId' FROM dbo.Customers;";
+                $"    SELECT {selectItem} FROM dbo.Customers;";
             const string readerScript =
                 "CREATE PROCEDURE dbo.ListCustomerIds\n" +
                 "AS\n" +
@@ -2807,7 +2808,7 @@ END
                 string line = viewLines[edit.Range.Start.Line];
                 viewLines[edit.Range.Start.Line] = line.Substring(0, edit.Range.Start.Character) + edit.NewText + line.Substring(edit.Range.End.Character);
             }
-            Assert.That(viewLines[2], Is.EqualTo(expectedViewLine));
+            Assert.That(viewLines[2], Is.EqualTo($"    SELECT {expectedSelectItem} FROM dbo.Customers;"));
         }
 
         [Test]
@@ -3492,17 +3493,40 @@ END
                 "The column and the alias in each view, not the literal value aliased as note");
         }
 
-        [Test]
-        public void FindNameLocationsInFile_LeavesAStringLiteralAliasOfAnotherExpression()
+        [TestCase("1 AS 'Customers'", TestName = "A literal alias of a constant is left")]
+        [TestCase("LEN(c.Name) AS 'Customers'", TestName = "A literal alias of an expression that doesn't use the name is left")]
+        public void FindNameLocationsInFile_LeavesAStringLiteralAliasOfAnotherExpression(string selectItem)
         {
-            // 1 AS 'Customers' labels a constant; it doesn't refer to the table, so renaming the table leaves it.
-            const string sql = "CREATE PROCEDURE dbo.p AS SELECT 1 AS 'Customers' FROM dbo.Customers;";
+            // These label values that don't use the name, so renaming the table leaves them.
+            string sql = $"CREATE PROCEDURE dbo.p AS SELECT {selectItem} FROM dbo.Customers AS c;";
             string path = WriteTempSql(sql);
 
             var locations = RenameScriptDomHelper.FindNameLocationsInFile(path, "Customers").ToList();
 
-            Assert.That(locations.Select(l => (l.Range.Start.Line, l.Range.Start.Character)), Is.EquivalentTo(new[] { (0, 59) }),
+            Assert.That(locations.Select(l => MatchedText(sql, l)), Is.EqualTo(new[] { "Customers" }));
+            Assert.That(locations.Single().Range.Start.Character, Is.EqualTo(sql.IndexOf("dbo.Customers", StringComparison.Ordinal) + 4),
                 "Only the table name");
+        }
+
+        [TestCase("(description) AS 'description'", TestName = "A literal alias of a parenthesized column")]
+        [TestCase("'description' = UPPER(t.description)", TestName = "A literal alias of a function of the column")]
+        public void FindNameLocationsInFile_RenamesAStringLiteralAliasOfAnExpressionThatUsesTheName(string selectItem)
+        {
+            // The rewrite changes the column inside the expression, so the literal naming the output
+            // column changes with it, as an identifier alias would.
+            string sql = $"CREATE VIEW dbo.v AS SELECT {selectItem} FROM dbo.a AS t;";
+            string path = WriteTempSql(sql);
+
+            var locations = RenameScriptDomHelper.FindNameLocationsInFile(path, "description").ToList();
+
+            Assert.That(locations.Select(l => MatchedText(sql, l)), Is.EqualTo(new[] { "description", "description" }));
+            Assert.That(locations.Select(l => l.Range.Start.Character), Is.EquivalentTo(AllIndexesOf(sql, "description")));
+        }
+
+        private static IEnumerable<int> AllIndexesOf(string text, string value)
+        {
+            for (int i = text.IndexOf(value, StringComparison.Ordinal); i >= 0; i = text.IndexOf(value, i + 1, StringComparison.Ordinal))
+                yield return i;
         }
 
         [TestCase(0, 9, false, TestName = "IsCursorOnQualifier: the column in t.sales")]
