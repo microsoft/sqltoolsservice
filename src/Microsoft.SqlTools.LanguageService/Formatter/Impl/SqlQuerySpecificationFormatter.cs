@@ -5,14 +5,11 @@
 
 #nullable disable
 
-using System.Composition;
 using Microsoft.SqlServer.Management.SqlParser.SqlCodeDom;
 using Microsoft.SqlTools.Utility;
 
 namespace Microsoft.SqlTools.LanguageService.Formatter
 {
-
-    [Export(typeof(ASTNodeFormatterFactory))]
     internal class SqlQuerySpecificationFormatterFactory : ASTNodeFormatterFactoryT<SqlQuerySpecification>
     {
         protected override ASTNodeFormatter DoCreate(FormatterVisitor visitor, SqlQuerySpecification codeObject)

@@ -97,7 +97,6 @@ The SQL Tools Service implements the following portion Language Service Protocol
 
 ### Language Service Protocol Extensions
 
-* :leftwards_arrow_with_hook: [completion/extLoad](#completion_extLoad)
 
 # Message Protocol
 
@@ -1553,38 +1552,4 @@ Content-length: {the length of the JSON below}
         ]
     }
 }
-```
-
-## Language Service Protocol Extensions
-
-### <a name="completion_extload"></a>`completion/extLoad`
-
-Load a completion extension.
-
-#### Request
-
-```csharp
-    public class CompletionExtensionParams
-    {
-        /// <summary>
-        /// Absolute path for the assembly containing the completion extension
-        /// </summary>
-        public string AssemblyPath { get; set; }
-
-        /// <summary>
-        /// The type name for the completion extension
-        /// </summary>
-        public string TypeName { get; set; }
-
-        /// <summary>
-        /// Property bag for initializing the completion extension
-        /// </summary>
-        public Dictionary<string, object> Properties { get; set; }
-    }
-```
-
-#### Response
-
-```csharp
-    bool
 ```

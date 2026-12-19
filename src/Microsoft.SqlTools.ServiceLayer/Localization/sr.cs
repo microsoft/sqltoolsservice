@@ -1207,171 +1207,11 @@ namespace Microsoft.SqlTools.ServiceLayer
             }
         }
 
-        public static string CategoryLocal
-        {
-            get
-            {
-                return Keys.GetString(Keys.CategoryLocal);
-            }
-        }
-
-        public static string CategoryFromMsx
-        {
-            get
-            {
-                return Keys.GetString(Keys.CategoryFromMsx);
-            }
-        }
-
-        public static string CategoryMultiServer
-        {
-            get
-            {
-                return Keys.GetString(Keys.CategoryMultiServer);
-            }
-        }
-
-        public static string CategoryDBMaint
-        {
-            get
-            {
-                return Keys.GetString(Keys.CategoryDBMaint);
-            }
-        }
-
-        public static string CategoryWebAssistant
-        {
-            get
-            {
-                return Keys.GetString(Keys.CategoryWebAssistant);
-            }
-        }
-
-        public static string CategoryFullText
-        {
-            get
-            {
-                return Keys.GetString(Keys.CategoryFullText);
-            }
-        }
-
-        public static string CategoryReplDistribution
-        {
-            get
-            {
-                return Keys.GetString(Keys.CategoryReplDistribution);
-            }
-        }
-
-        public static string CategoryReplDistributionCleanup
-        {
-            get
-            {
-                return Keys.GetString(Keys.CategoryReplDistributionCleanup);
-            }
-        }
-
-        public static string CategoryReplHistoryCleanup
-        {
-            get
-            {
-                return Keys.GetString(Keys.CategoryReplHistoryCleanup);
-            }
-        }
-
-        public static string CategoryReplLogReader
-        {
-            get
-            {
-                return Keys.GetString(Keys.CategoryReplLogReader);
-            }
-        }
-
-        public static string CategoryReplMerge
-        {
-            get
-            {
-                return Keys.GetString(Keys.CategoryReplMerge);
-            }
-        }
-
-        public static string CategoryReplSnapShot
-        {
-            get
-            {
-                return Keys.GetString(Keys.CategoryReplSnapShot);
-            }
-        }
-
-        public static string CategoryReplCheckup
-        {
-            get
-            {
-                return Keys.GetString(Keys.CategoryReplCheckup);
-            }
-        }
-
-        public static string CategoryReplCleanup
-        {
-            get
-            {
-                return Keys.GetString(Keys.CategoryReplCleanup);
-            }
-        }
-
-        public static string CategoryReplAlert
-        {
-            get
-            {
-                return Keys.GetString(Keys.CategoryReplAlert);
-            }
-        }
-
-        public static string CategoryReplQReader
-        {
-            get
-            {
-                return Keys.GetString(Keys.CategoryReplQReader);
-            }
-        }
-
-        public static string CategoryReplication
-        {
-            get
-            {
-                return Keys.GetString(Keys.CategoryReplication);
-            }
-        }
-
-        public static string CategoryUncategorized
-        {
-            get
-            {
-                return Keys.GetString(Keys.CategoryUncategorized);
-            }
-        }
-
         public static string CategoryLogShipping
         {
             get
             {
                 return Keys.GetString(Keys.CategoryLogShipping);
-            }
-        }
-
-        public static string CategoryDBEngineTuningAdvisor
-        {
-            get
-            {
-                return Keys.GetString(Keys.CategoryDBEngineTuningAdvisor);
-            }
-        }
-
-        public static string CategoryDataCollector
-        {
-            get
-            {
-                return Keys.GetString(Keys.CategoryDataCollector);
             }
         }
 
@@ -1391,54 +1231,6 @@ namespace Microsoft.SqlTools.ServiceLayer
             }
         }
 
-        public static string TargetServerNotSelected
-        {
-            get
-            {
-                return Keys.GetString(Keys.TargetServerNotSelected);
-            }
-        }
-
-        public static string SysadminAccount
-        {
-            get
-            {
-                return Keys.GetString(Keys.SysadminAccount);
-            }
-        }
-
-        public static string JobStepNameCannotBeBlank
-        {
-            get
-            {
-                return Keys.GetString(Keys.JobStepNameCannotBeBlank);
-            }
-        }
-
-        public static string AlertNameCannotBeBlank
-        {
-            get
-            {
-                return Keys.GetString(Keys.AlertNameCannotBeBlank);
-            }
-        }
-
-        public static string CannotCreateNewAlert
-        {
-            get
-            {
-                return Keys.GetString(Keys.CannotCreateNewAlert);
-            }
-        }
-
-        public static string CannotAlterAlert
-        {
-            get
-            {
-                return Keys.GetString(Keys.CannotAlterAlert);
-            }
-        }
-
         public static string InvalidScheduleTitle
         {
             get
@@ -1447,51 +1239,11 @@ namespace Microsoft.SqlTools.ServiceLayer
             }
         }
 
-        public static string InvalidWeeklySchedule
-        {
-            get
-            {
-                return Keys.GetString(Keys.InvalidWeeklySchedule);
-            }
-        }
-
-        public static string StartDateGreaterThanEndDate
-        {
-            get
-            {
-                return Keys.GetString(Keys.StartDateGreaterThanEndDate);
-            }
-        }
-
         public static string StartTimeGreaterThanEndTime
         {
             get
             {
                 return Keys.GetString(Keys.StartTimeGreaterThanEndTime);
-            }
-        }
-
-        public static string EndTimeEqualToStartTime
-        {
-            get
-            {
-                return Keys.GetString(Keys.EndTimeEqualToStartTime);
-            }
-        }
-
-        public static string InvalidStartDate
-        {
-            get
-            {
-                return Keys.GetString(Keys.InvalidStartDate);
-            }
-        }
-
-        public static string JobServerIsNotAvailable
-        {
-            get
-            {
-                return Keys.GetString(Keys.JobServerIsNotAvailable);
             }
         }
 
@@ -1652,38 +1404,6 @@ namespace Microsoft.SqlTools.ServiceLayer
             get
             {
                 return Keys.GetString(Keys.SchemaCompareSessionNotFound);
-            }
-        }
-
-        public static string SqlAssessmentGenerateScriptTaskName
-        {
-            get
-            {
-                return Keys.GetString(Keys.SqlAssessmentGenerateScriptTaskName);
-            }
-        }
-
-        public static string SqlAssessmentQueryInvalidOwnerUri
-        {
-            get
-            {
-                return Keys.GetString(Keys.SqlAssessmentQueryInvalidOwnerUri);
-            }
-        }
-
-        public static string SqlAssessmentConnectingError
-        {
-            get
-            {
-                return Keys.GetString(Keys.SqlAssessmentConnectingError);
-            }
-        }
-
-        public static string SqlBindingsNet5NotSupported
-        {
-            get
-            {
-                return Keys.GetString(Keys.SqlBindingsNet5NotSupported);
             }
         }
 
@@ -10873,26 +10593,6 @@ namespace Microsoft.SqlTools.ServiceLayer
             return Keys.GetString(Keys.SetOwnerFailed, ownerName);
         }
 
-        public static string ProxyAccountNotFound(string proxyName)
-        {
-            return Keys.GetString(Keys.ProxyAccountNotFound, proxyName);
-        }
-
-        public static string JobAlreadyExists(string jobName)
-        {
-            return Keys.GetString(Keys.JobAlreadyExists, jobName);
-        }
-
-        public static string JobStepNameAlreadyExists(string jobName)
-        {
-            return Keys.GetString(Keys.JobStepNameAlreadyExists, jobName);
-        }
-
-        public static string ScheduleNameAlreadyExists(string scheduleName)
-        {
-            return Keys.GetString(Keys.ScheduleNameAlreadyExists, scheduleName);
-        }
-
         public static string StreamNotFoundInModel(string streamType, string missingStreamName)
         {
             return Keys.GetString(Keys.StreamNotFoundInModel, streamType, missingStreamName);
@@ -10966,21 +10666,6 @@ namespace Microsoft.SqlTools.ServiceLayer
         public static string DatabaseReferencePackageNotRestored(string packageName)
         {
             return Keys.GetString(Keys.DatabaseReferencePackageNotRestored, packageName);
-        }
-
-        public static string SqlAssessmentUnsuppoertedEdition(int editionCode)
-        {
-            return Keys.GetString(Keys.SqlAssessmentUnsuppoertedEdition, editionCode);
-        }
-
-        public static string CouldntFindAzureFunction(string functionName, string fileName)
-        {
-            return Keys.GetString(Keys.CouldntFindAzureFunction, functionName, fileName);
-        }
-
-        public static string MoreThanOneAzureFunctionWithName(string functionName, string fileName)
-        {
-            return Keys.GetString(Keys.MoreThanOneAzureFunctionWithName, functionName, fileName);
         }
 
         public static string CostFormat(string x)
@@ -11581,67 +11266,7 @@ namespace Microsoft.SqlTools.ServiceLayer
             public const string WriteSASCredentialToSqlServerFailed = "WriteSASCredentialToSqlServerFailed";
 
 
-            public const string CategoryLocal = "CategoryLocal";
-
-
-            public const string CategoryFromMsx = "CategoryFromMsx";
-
-
-            public const string CategoryMultiServer = "CategoryMultiServer";
-
-
-            public const string CategoryDBMaint = "CategoryDBMaint";
-
-
-            public const string CategoryWebAssistant = "CategoryWebAssistant";
-
-
-            public const string CategoryFullText = "CategoryFullText";
-
-
-            public const string CategoryReplDistribution = "CategoryReplDistribution";
-
-
-            public const string CategoryReplDistributionCleanup = "CategoryReplDistributionCleanup";
-
-
-            public const string CategoryReplHistoryCleanup = "CategoryReplHistoryCleanup";
-
-
-            public const string CategoryReplLogReader = "CategoryReplLogReader";
-
-
-            public const string CategoryReplMerge = "CategoryReplMerge";
-
-
-            public const string CategoryReplSnapShot = "CategoryReplSnapShot";
-
-
-            public const string CategoryReplCheckup = "CategoryReplCheckup";
-
-
-            public const string CategoryReplCleanup = "CategoryReplCleanup";
-
-
-            public const string CategoryReplAlert = "CategoryReplAlert";
-
-
-            public const string CategoryReplQReader = "CategoryReplQReader";
-
-
-            public const string CategoryReplication = "CategoryReplication";
-
-
-            public const string CategoryUncategorized = "CategoryUncategorized";
-
-
             public const string CategoryLogShipping = "CategoryLogShipping";
-
-
-            public const string CategoryDBEngineTuningAdvisor = "CategoryDBEngineTuningAdvisor";
-
-
-            public const string CategoryDataCollector = "CategoryDataCollector";
 
 
             public const string UnknownSizeUnit = "UnknownSizeUnit";
@@ -11659,55 +11284,10 @@ namespace Microsoft.SqlTools.ServiceLayer
             public const string SetOwnerFailed = "SetOwnerFailed";
 
 
-            public const string TargetServerNotSelected = "TargetServerNotSelected";
-
-
-            public const string ProxyAccountNotFound = "ProxyAccountNotFound";
-
-
-            public const string SysadminAccount = "SysadminAccount";
-
-
-            public const string JobAlreadyExists = "JobAlreadyExists";
-
-
-            public const string JobStepNameCannotBeBlank = "JobStepNameCannotBeBlank";
-
-
-            public const string JobStepNameAlreadyExists = "JobStepNameAlreadyExists";
-
-
-            public const string AlertNameCannotBeBlank = "AlertNameCannotBeBlank";
-
-
-            public const string CannotCreateNewAlert = "CannotCreateNewAlert";
-
-
-            public const string CannotAlterAlert = "CannotAlterAlert";
-
-
             public const string InvalidScheduleTitle = "InvalidScheduleTitle";
 
 
-            public const string InvalidWeeklySchedule = "InvalidWeeklySchedule";
-
-
-            public const string StartDateGreaterThanEndDate = "StartDateGreaterThanEndDate";
-
-
             public const string StartTimeGreaterThanEndTime = "StartTimeGreaterThanEndTime";
-
-
-            public const string EndTimeEqualToStartTime = "EndTimeEqualToStartTime";
-
-
-            public const string InvalidStartDate = "InvalidStartDate";
-
-
-            public const string ScheduleNameAlreadyExists = "ScheduleNameAlreadyExists";
-
-
-            public const string JobServerIsNotAvailable = "JobServerIsNotAvailable";
 
 
             public const string NeverBackedUp = "NeverBackedUp";
@@ -11813,27 +11393,6 @@ namespace Microsoft.SqlTools.ServiceLayer
 
 
             public const string SchemaCompareSessionNotFound = "SchemaCompareSessionNotFound";
-
-
-            public const string SqlAssessmentGenerateScriptTaskName = "SqlAssessmentGenerateScriptTaskName";
-
-
-            public const string SqlAssessmentQueryInvalidOwnerUri = "SqlAssessmentQueryInvalidOwnerUri";
-
-
-            public const string SqlAssessmentConnectingError = "SqlAssessmentConnectingError";
-
-
-            public const string SqlAssessmentUnsuppoertedEdition = "SqlAssessmentUnsuppoertedEdition";
-
-
-            public const string CouldntFindAzureFunction = "CouldntFindAzureFunction";
-
-
-            public const string MoreThanOneAzureFunctionWithName = "MoreThanOneAzureFunctionWithName";
-
-
-            public const string SqlBindingsNet5NotSupported = "SqlBindingsNet5NotSupported";
 
 
             public const string SqlPackageInvalidRequestParameters = "SqlPackageInvalidRequestParameters";

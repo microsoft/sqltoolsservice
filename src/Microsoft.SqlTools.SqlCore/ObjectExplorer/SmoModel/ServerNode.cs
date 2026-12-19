@@ -12,7 +12,6 @@ using Microsoft.SqlTools.SqlCore.ObjectExplorer.Nodes;
 using Microsoft.SqlTools.Utility;
 using Microsoft.SqlTools.Extensibility;
 using Microsoft.SqlTools.SqlCore.Utility;
-using System.IO;
 using Microsoft.SqlTools.SqlCore.Connection;
 
 namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
@@ -36,8 +35,7 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
             this.serverInfo = serverInfo;
             this.sqlServerType = ServerVersionHelper.CalculateServerType(this.serverInfo);
 
-            var assembly = typeof(SqlCore.ObjectExplorer.SmoModel.SmoQuerier).Assembly;
-            serviceProvider ??= ExtensionServiceProvider.CreateFromAssembliesInDirectory(Path.GetDirectoryName(assembly.Location), new string[] { Path.GetFileName(assembly.Location) });
+            serviceProvider ??= new RegisteredServiceProvider().RegisterObjectExplorerServices();
             this.serverConnection = serverConnection;
             this.context = new Lazy<SmoQueryContext?>(() => CreateContext(serviceProvider, groupBySchemaFlag, accessToken));
             NodeValue = serverInfo.ServerName;

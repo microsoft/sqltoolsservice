@@ -7,7 +7,6 @@
 
 using System.Diagnostics;
 using Microsoft.SqlTools.Hosting.Protocol.Contracts;
-using Microsoft.SqlTools.LanguageService.LanguageServices.Completion.Extension;
 using Microsoft.SqlTools.LanguageService.Workspace.Contracts;
 
 namespace Microsoft.SqlTools.LanguageService.LanguageServices.Contracts
@@ -24,13 +23,6 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices.Contracts
         public static readonly
             RequestType<CompletionItem, CompletionItem> Type =
             RequestType<CompletionItem, CompletionItem>.Create("completionItem/resolve");
-    }
-
-    public class CompletionExtLoadRequest
-    {
-        public static readonly
-            RequestType<CompletionExtensionParams, bool> Type =
-            RequestType<CompletionExtensionParams, bool>.Create("completion/extLoad");
     }
 
     public enum CompletionItemKind

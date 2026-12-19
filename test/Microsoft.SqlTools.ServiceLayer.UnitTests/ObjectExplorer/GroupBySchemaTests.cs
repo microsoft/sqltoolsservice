@@ -56,7 +56,7 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.ObjectExplorer
                 };
             });
             factory.CallBase = true;
-            context = new Mock<SmoQueryContext>(new Server(), ExtensionServiceProvider.CreateDefaultServiceProvider(), () =>
+            context = new Mock<SmoQueryContext>(new Server(), new RegisteredServiceProvider().RegisterObjectExplorerServices(), () =>
             {
                 return enableGroupBySchema;
             }, null);

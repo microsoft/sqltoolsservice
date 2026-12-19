@@ -16,7 +16,6 @@
 		<PackageReference Include="Microsoft.Rest.ClientRuntime" />
 		<PackageReference Include="Microsoft.Rest.ClientRuntime.Azure" />
 		<PackageReference Include="Microsoft.Extensions.DependencyModel" />
-		<PackageReference Include="System.Composition" />
 		<PackageReference Include="Microsoft.Azure.Management.Sql" />
 	</ItemGroup>
 	<ItemGroup>

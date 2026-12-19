@@ -13,7 +13,6 @@ using System.Threading.Tasks;
 using Microsoft.SqlServer.Management.Smo;
 using Microsoft.SqlTools.Hosting.Protocol;
 using Microsoft.SqlTools.ServiceLayer.Admin;
-using Microsoft.SqlTools.ServiceLayer.Admin.Contracts;
 using Microsoft.SqlTools.ServiceLayer.Connection;
 using Microsoft.SqlTools.ServiceLayer.DisasterRecovery;
 using Microsoft.SqlTools.ServiceLayer.DisasterRecovery.Contracts;
@@ -56,7 +55,7 @@ CREATE CERTIFICATE {1} WITH SUBJECT = 'Backup Encryption Certificate'; ";
                 requestContext.Setup(x => x.SendResult(It.IsAny<BackupConfigInfoResponse>()))
                     .Returns(Task.FromResult(new object()));
 
-                var dbParams = new DefaultDatabaseInfoParams
+                var dbParams = new BackupConfigInfoParams
                 {
                     OwnerUri = liveConnection.ConnectionInfo.OwnerUri
                 };
@@ -82,7 +81,7 @@ CREATE CERTIFICATE {1} WITH SUBJECT = 'Backup Encryption Certificate'; ";
             using (SqlTestDb testDb = SqlTestDb.CreateNew(TestServerType.OnPrem, false, databaseName))
             {
                 var liveConnection = LiveConnectionHelper.InitLiveConnectionInfo(databaseName);
-                using (DatabaseTaskHelper helper = AdminService.CreateDatabaseTaskHelper(liveConnection.ConnectionInfo, databaseExists: true))
+                using (DatabaseTaskHelper helper = DatabaseTaskHelper.Create(liveConnection.ConnectionInfo, databaseExists: true))
                 using (SqlConnection sqlConn = ConnectionService.OpenSqlConnection(liveConnection.ConnectionInfo))
                 {
                     string backupPath = GetDefaultBackupFullPath(service, databaseName, helper.DataContainer, sqlConn);
@@ -110,7 +109,7 @@ CREATE CERTIFICATE {1} WITH SUBJECT = 'Backup Encryption Certificate'; ";
             using (SqlTestDb testDb = SqlTestDb.CreateNew(TestServerType.OnPrem, false, databaseName))
             {
                 var liveConnection = LiveConnectionHelper.InitLiveConnectionInfo(databaseName);
-                using (DatabaseTaskHelper helper = AdminService.CreateDatabaseTaskHelper(liveConnection.ConnectionInfo, databaseExists: true))
+                using (DatabaseTaskHelper helper = DatabaseTaskHelper.Create(liveConnection.ConnectionInfo, databaseExists: true))
                 using (SqlConnection sqlConn = ConnectionService.OpenSqlConnection(liveConnection.ConnectionInfo))
                 {
                     string backupPath = GetDefaultBackupFullPath(service, databaseName, helper.DataContainer, sqlConn);
@@ -147,7 +146,7 @@ CREATE CERTIFICATE {1} WITH SUBJECT = 'Backup Encryption Certificate'; ";
             using (SqlTestDb testDb = SqlTestDb.CreateNew(TestServerType.OnPrem, false, databaseName))
             {
                 var liveConnection = LiveConnectionHelper.InitLiveConnectionInfo(databaseName);
-                using (DatabaseTaskHelper helper = AdminService.CreateDatabaseTaskHelper(liveConnection.ConnectionInfo, databaseExists: true))
+                using (DatabaseTaskHelper helper = DatabaseTaskHelper.Create(liveConnection.ConnectionInfo, databaseExists: true))
                 using (SqlConnection sqlConn = ConnectionService.OpenSqlConnection(liveConnection.ConnectionInfo))
                 {
                     string backupPath = GetDefaultBackupFullPath(service, databaseName, helper.DataContainer, sqlConn);
@@ -200,7 +199,7 @@ CREATE CERTIFICATE {1} WITH SUBJECT = 'Backup Encryption Certificate'; ";
             using (SqlTestDb testDb = SqlTestDb.CreateNew(TestServerType.OnPrem, false, databaseName))
             {
                 var liveConnection = LiveConnectionHelper.InitLiveConnectionInfo(databaseName);
-                using (DatabaseTaskHelper helper = AdminService.CreateDatabaseTaskHelper(liveConnection.ConnectionInfo, databaseExists: true))
+                using (DatabaseTaskHelper helper = DatabaseTaskHelper.Create(liveConnection.ConnectionInfo, databaseExists: true))
                 using (SqlConnection sqlConn = ConnectionService.OpenSqlConnection(liveConnection.ConnectionInfo))
                 {
                     string backupPath = GetDefaultBackupFullPath(service, databaseName, helper.DataContainer, sqlConn);
@@ -286,7 +285,7 @@ CREATE CERTIFICATE {1} WITH SUBJECT = 'Backup Encryption Certificate'; ";
 
             // Initialize backup service
             var liveConnection = LiveConnectionHelper.InitLiveConnectionInfo(databaseName);
-            DatabaseTaskHelper helper = AdminService.CreateDatabaseTaskHelper(liveConnection.ConnectionInfo, databaseExists: true);
+            DatabaseTaskHelper helper = DatabaseTaskHelper.Create(liveConnection.ConnectionInfo, databaseExists: true);
             SqlConnection sqlConn = ConnectionService.OpenSqlConnection(liveConnection.ConnectionInfo);
             DisasterRecoveryService disasterRecoveryService = new DisasterRecoveryService();
             BackupConfigInfo backupConfigInfo = disasterRecoveryService.GetBackupConfigInfo(helper.DataContainer, sqlConn, sqlConn.Database);
@@ -470,7 +469,7 @@ SELECT CASE WHEN COUNT(*) > 0 THEN 'true' ELSE 'false' END FROM @Files where isF
         {
             DisasterRecoveryService service = new DisasterRecoveryService();
             var liveConnection = LiveConnectionHelper.InitLiveConnectionInfo(databaseName);
-            DatabaseTaskHelper helper = AdminService.CreateDatabaseTaskHelper(liveConnection.ConnectionInfo, databaseExists: true);
+            DatabaseTaskHelper helper = DatabaseTaskHelper.Create(liveConnection.ConnectionInfo, databaseExists: true);
             SqlConnection sqlConn = ConnectionService.OpenSqlConnection(liveConnection.ConnectionInfo);
             string backupPath = GetDefaultBackupFullPath(service, databaseName, helper.DataContainer, sqlConn);
 

@@ -366,55 +366,17 @@ NotSupportedCloudCreateSas = Create shared access signature is not supported for
 CreateSasForBlobContainerFailed = Cannot generate SAS URI for blob container.
 WriteSASCredentialToSqlServerFailed = Failed storing shared access signature token on the SQL Servers.
 
-;job categories
-CategoryLocal = [Uncategorized (Local)]
-CategoryFromMsx = Jobs from MSX
-CategoryMultiServer = [Uncategorized (Multi-Server)]
-CategoryDBMaint = Database Maintenance
-CategoryWebAssistant = Web Assistant
-CategoryFullText = Full-Text
-CategoryReplDistribution = REPL-Distribution
-CategoryReplDistributionCleanup = REPL-Distribution Cleanup
-CategoryReplHistoryCleanup = REPL-History Cleanup
-CategoryReplLogReader = REPL-LogReader
-CategoryReplMerge = REPL-Merge
-CategoryReplSnapShot = REPL-Snapshot
-CategoryReplCheckup = REPL-Checkup
-CategoryReplCleanup = REPL-Subscription Cleanup
-CategoryReplAlert = REPL-Alert Response
-CategoryReplQReader = REPL-QueueReader
-CategoryReplication = Replication
-CategoryUncategorized = [Uncategorized]
 CategoryLogShipping = Log Shipping
-CategoryDBEngineTuningAdvisor = Database Engine Tuning Advisor
-CategoryDataCollector = Data Collector
 
 UnknownSizeUnit(unit) = Unknown size unit {0}
 UnexpectedRunType = Unexpected run type.
 CredentialNoLongerExists = The object does no longer exist on server.
 UnknownServerType(string serverTypeName) = Unknown server type '{0}'.
 SetOwnerFailed(string ownerName) = The current login does not have permissions to set the database owner to '{0}'  The database was created successfully however.
-TargetServerNotSelected = You must specify the Target Servers on which this multi server job will execute.
-ProxyAccountNotFound(string proxyName) = Proxy account '{0}' does not exist on the server.
-SysadminAccount = SQL Server Agent Service Account
-JobAlreadyExists(string jobName) = A job named '{0}' already exists.  Enter a unique name for the job.
-JobStepNameCannotBeBlank = The name of the job step cannot be blank.
-JobStepNameAlreadyExists(string jobName) = There is already a step named '{0}' for this job. You must specify a different name.
-AlertNameCannotBeBlank = The name of the alert cannot be blank.
-CannotCreateNewAlert = Cannot create new alert.
-CannotAlterAlert = Cannot alter alert.
 
 ; Schedule error message
 InvalidScheduleTitle = Invalid Schedule
-InvalidWeeklySchedule = Select at least one day to be part of this weekly schedule.
-StartDateGreaterThanEndDate = The job schedule starting date cannot be greater than the ending date.
 StartTimeGreaterThanEndTime = The job schedule starting time cannot be after the ending time.
-EndTimeEqualToStartTime = The job schedule ending time must be after the starting time.
-InvalidStartDate = Start date must be on or after January 1, 1990.
-ScheduleNameAlreadyExists(string scheduleName)=There is already a schedule named '{0}' for this job.  You must specify a different name.
-
-; Exception thrown when job server is not available
-JobServerIsNotAvailable = Job server is not available
 
 ############################################################################
 # Admin Service
@@ -466,20 +428,6 @@ PublishChangesTaskName = Apply schema compare changes
 SchemaCompareExcludeIncludeNodeNotFound = Failed to find the specified change in the model
 OpenScmpConnectionBasedModelParsingError = Error encountered while trying to parse connection information for endpoint '{0}' with error message '{1}'
 SchemaCompareSessionNotFound = Could not find the schema compare session to cancel
-
-############################################################################
-# SQL Assessment
-
-SqlAssessmentGenerateScriptTaskName = Generate SQL Assessment script
-SqlAssessmentQueryInvalidOwnerUri = Not connected to a server
-SqlAssessmentConnectingError = Cannot connect to the server
-SqlAssessmentUnsuppoertedEdition(int editionCode) = Unsupported engine edition {0}
-
-############################################################################
-# Azure Functions
-CouldntFindAzureFunction(string functionName, string fileName) = Couldn't find Azure function with FunctionName '{0}' in {1}
-MoreThanOneAzureFunctionWithName(string functionName, string fileName) = More than one Azure function found with the FunctionName '{0}' in {1}
-SqlBindingsNet5NotSupported = Adding SQL bindings is not supported for .NET 5
 
 ############################################################################
 # SqlPackage Service

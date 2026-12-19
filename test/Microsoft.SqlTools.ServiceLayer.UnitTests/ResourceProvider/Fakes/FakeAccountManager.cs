@@ -8,15 +8,11 @@
 using System;
 using System.Threading.Tasks;
 using Microsoft.SqlTools.Extensibility;
-using Microsoft.SqlTools.ResourceProvider.Core;
 using Microsoft.SqlTools.ResourceProvider.Core.Authentication;
 using Microsoft.SqlTools.ResourceProvider.Core.Extensibility;
 
 namespace Microsoft.SqlTools.ServiceLayer.UnitTests.ResourceProvider.Fakes
 {
-    [Exportable(ServerTypes.SqlServer, Categories.Azure,
-        typeof(IAccountManager), 
-        "Microsoft.SqlTools.ServiceLayer.UnitTests.ResourceProvider.Fakes.FakeAccountManager", 1)]
     public class FakeAccountManager : IAccountManager
     {
         public FakeAccountManager(IExportableMetadata metadata)

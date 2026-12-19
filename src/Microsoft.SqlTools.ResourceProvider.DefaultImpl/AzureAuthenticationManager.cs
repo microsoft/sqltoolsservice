@@ -22,13 +22,6 @@ namespace Microsoft.SqlTools.ResourceProvider.DefaultImpl
     /// Implementation for <see cref="IAzureAuthenticationManager" />.
     /// Provides functionality to authenticate to Azure and discover associated accounts and subscriptions
     /// </summary>
-    [Exportable(
-        ServerTypes.SqlServer,
-        Categories.Azure,
-        typeof(IAzureAuthenticationManager),
-        "Microsoft.SqlTools.ResourceProvider.DefaultImpl.AzureAuthenticationManager",
-        1)
-    ]
     public class AzureAuthenticationManager : ExportableBase, IAzureAuthenticationManager
     {
         private Dictionary<string, AzureUserAccount> accountsMap;

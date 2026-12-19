@@ -54,11 +54,11 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.QueryExecution.SaveResults
         public SerializationServiceTests()
         {
             HostMock = new Mock<IProtocolEndpoint>();
-            ServiceProvider = ExtensionServiceProvider.CreateDefaultServiceProvider();
+            ServiceProvider = HostLoader.CreateServiceProvider();
             HostLoader.InitializeHostedServices(ServiceProvider, HostMock.Object);
             SerializationService = ServiceProvider.GetService<SerializationService>();
         }
-        protected ExtensionServiceProvider ServiceProvider { get; private set; }
+        protected RegisteredServiceProvider ServiceProvider { get; private set; }
         protected Mock<IProtocolEndpoint> HostMock { get; private set; }
         protected SerializationService SerializationService { get; private set; }
 

@@ -28,7 +28,7 @@ namespace Microsoft.SqlTools.ServiceLayer.IntegrationTests.DisasterRecovery
         public void ValidateDefaultBackupFullFilePath()
         {
             var liveConnection = LiveConnectionHelper.InitLiveConnectionInfo("master");
-            DatabaseTaskHelper helper = AdminService.CreateDatabaseTaskHelper(liveConnection.ConnectionInfo, databaseExists: true);
+            DatabaseTaskHelper helper = DatabaseTaskHelper.Create(liveConnection.ConnectionInfo, databaseExists: true);
             SqlConnection sqlConn = ConnectionService.OpenSqlConnection(liveConnection.ConnectionInfo);
             string backupPath = Path.Combine(GetDefaultBackupFolderPath(helper.DataContainer, sqlConn), "master.bak");
 
@@ -48,7 +48,7 @@ namespace Microsoft.SqlTools.ServiceLayer.IntegrationTests.DisasterRecovery
         public void ValidateDefaultBackupFolderPath()
         {
             var liveConnection = LiveConnectionHelper.InitLiveConnectionInfo("master");
-            DatabaseTaskHelper helper = AdminService.CreateDatabaseTaskHelper(liveConnection.ConnectionInfo, databaseExists: true);
+            DatabaseTaskHelper helper = DatabaseTaskHelper.Create(liveConnection.ConnectionInfo, databaseExists: true);
             SqlConnection sqlConn = ConnectionService.OpenSqlConnection(liveConnection.ConnectionInfo);
             string backupPath = GetDefaultBackupFolderPath(helper.DataContainer, sqlConn);
 
@@ -62,7 +62,7 @@ namespace Microsoft.SqlTools.ServiceLayer.IntegrationTests.DisasterRecovery
         public void ValidatorShouldReturnFalseForInvalidPath()
         {
             var liveConnection = LiveConnectionHelper.InitLiveConnectionInfo("master");
-            DatabaseTaskHelper helper = AdminService.CreateDatabaseTaskHelper(liveConnection.ConnectionInfo, databaseExists: true);
+            DatabaseTaskHelper helper = DatabaseTaskHelper.Create(liveConnection.ConnectionInfo, databaseExists: true);
     
             string message;
             bool result = DisasterRecoveryFileValidator.ValidatePaths(new FileBrowserValidateEventArgs

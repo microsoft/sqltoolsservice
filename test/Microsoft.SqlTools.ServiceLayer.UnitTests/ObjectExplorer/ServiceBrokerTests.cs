@@ -5,7 +5,6 @@
 
 #nullable disable
 
-using System.IO;
 using System.Linq;
 using System.Threading;
 using Microsoft.Data.SqlClient;
@@ -30,10 +29,7 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.ObjectExplorer
         [SetUp]
         public void Setup()
         {
-            var assembly = typeof(SmoQuerier).Assembly;
-            serviceProvider = ExtensionServiceProvider.CreateFromAssembliesInDirectory(
-                Path.GetDirectoryName(assembly.Location),
-                new[] { Path.GetFileName(assembly.Location) });
+            serviceProvider = new RegisteredServiceProvider().RegisterObjectExplorerServices();
         }
 
         // ServiceBroker folder

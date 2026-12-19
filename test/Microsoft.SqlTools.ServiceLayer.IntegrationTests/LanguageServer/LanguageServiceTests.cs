@@ -8,17 +8,14 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Reflection;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.SqlServer.Management.SqlParser.Parser;
 using Microsoft.SqlTools.ServiceLayer.IntegrationTests.Utility;
 using Microsoft.SqlTools.LanguageService.LanguageServices;
 using Microsoft.SqlTools.LanguageService.Formatter;
-using Microsoft.SqlTools.LanguageService.LanguageServices.Completion.Extension;
 using Microsoft.SqlTools.LanguageService.LanguageServices.Contracts;
 using Microsoft.SqlTools.ServiceLayer.Test.Common;
-using Microsoft.SqlTools.ServiceLayer.UnitTests.ServiceHost;
 using Microsoft.SqlTools.LanguageService.Workspace.Contracts;
 using Microsoft.SqlTools.LanguageService.Workspace;
 using Microsoft.SqlTools.ServiceLayer.SqlContext;
@@ -133,96 +130,6 @@ namespace Microsoft.SqlTools.ServiceLayer.IntegrationTests.LanguageServer
             Assert.True(completions.Length > 0);
         }
 
-        public static string AssemblyDirectory
-        {
-            get
-            {
-                return Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
-            }
-        }
-
-        /// <summary>
-        /// This test tests completion extension interface in following aspects
-        /// 1. Loading a sample completion extension assembly
-        /// 2. Initializing a completion extension implementation
-        /// 3. Excuting an auto completion with extension enabled
-        /// </summary>
-        [Test]
-        public async Task AutoCompleteWithExtension()
-        {
-            var result = GetLiveAutoCompleteTestObjects();
-
-            result.TextDocumentPosition.Position.Character = 10;
-            result.ScriptFile = ScriptFileTests.GetTestScriptFile("select * f");
-            result.TextDocumentPosition.TextDocument.Uri = result.ScriptFile.FilePath;
-
-            var autoCompleteService = CreateLanguageService(result.ScriptFile);
-            var requestContext = new Mock<SqlTools.Hosting.Protocol.RequestContext<bool>>();
-            requestContext.Setup(x => x.SendResult(It.IsAny<bool>()))
-                .Returns(Task.FromResult(true));
-            requestContext.Setup(x => x.SendError(It.IsAny<string>(), 0, It.IsAny<string>()))
-                .Returns(Task.FromResult(true));
-
-            //Create completion extension parameters
-            var extensionParams = new CompletionExtensionParams()
-            {
-                AssemblyPath = Path.Combine(AssemblyDirectory, "Microsoft.SqlTools.Test.CompletionExtension.dll"),
-                TypeName = "Microsoft.SqlTools.Test.CompletionExtension.CompletionExt",
-                Properties = new Dictionary<string, object> { { "modelPath", "testModel" } }
-            };
-
-            //load and initialize completion extension, expect a success
-            await autoCompleteService.HandleCompletionExtLoadRequest(extensionParams, requestContext.Object);
-
-            requestContext.Verify(x => x.SendResult(It.IsAny<bool>()), Times.Once);
-            requestContext.Verify(x => x.SendError(It.IsAny<string>(), 0, It.IsAny<string>()), Times.Never);
-
-            //Try to load the same completion extension second time, expect an error sent
-            await autoCompleteService.HandleCompletionExtLoadRequest(extensionParams, requestContext.Object);
-
-            requestContext.Verify(x => x.SendResult(It.IsAny<bool>()), Times.Once);
-            requestContext.Verify(x => x.SendError(It.IsAny<string>(), 0, It.IsAny<string>()), Times.Once);
-
-            //Try to load the completion extension with new modified timestamp, expect a success
-            var assemblyCopyPath = CopyFileWithNewModifiedTime(extensionParams.AssemblyPath);
-            try
-            {
-                extensionParams = new CompletionExtensionParams()
-                {
-                    AssemblyPath = assemblyCopyPath,
-                    TypeName = "Microsoft.SqlTools.Test.CompletionExtension.CompletionExt",
-                    Properties = new Dictionary<string, object> { { "modelPath", "testModel" } }
-                };
-                //load and initialize completion extension
-                await autoCompleteService.HandleCompletionExtLoadRequest(extensionParams, requestContext.Object);
-
-                requestContext.Verify(x => x.SendResult(It.IsAny<bool>()), Times.Exactly(2));
-                requestContext.Verify(x => x.SendError(It.IsAny<string>(), 0, It.IsAny<string>()), Times.Once);
-
-                ScriptParseInfo scriptInfo = new ScriptParseInfo { BindingContextKind = BindingContextKindEnum.LiveConnection };
-                await autoCompleteService.ParseAndBind(result.ScriptFile, result.ConnectionInfo);
-                scriptInfo.ConnectionKey = await autoCompleteService.BindingQueue.AddConnectionContextAsync(result.ConnectionInfo);
-
-                //Invoke auto completion with extension enabled
-                var completions = autoCompleteService.GetCompletionItems(
-                    result.TextDocumentPosition,
-                    result.ScriptFile,
-                    result.ConnectionInfo).Result;
-
-                //Validate completion list is not empty
-                Assert.True(completions != null && completions.Length > 0, "The completion list is null or empty!");
-                //Validate the first completion item in the list is preselected
-                Assert.True(completions[0].Preselect.HasValue && completions[0].Preselect.Value, "Preselect is not set properly in the first completion item by the completion extension!");
-                //Validate the Command object attached to the completion item by the extension
-                Assert.True(completions[0].Command != null && completions[0].Command.command == "vsintellicode.completionItemSelected", "Command is not set properly in the first completion item by the completion extension!");
-            }
-            finally
-            {
-                //clean up the temp file
-                File.Delete(assemblyCopyPath);
-            }
-        }
-
         [Test]
         public void AutoCompleteCasingTest()
         {
@@ -261,14 +168,6 @@ namespace Microsoft.SqlTools.ServiceLayer.IntegrationTests.LanguageServer
         /// </summary>
         /// <param name="filePath"></param>
         /// <returns></returns>
-        private string CopyFileWithNewModifiedTime(string filePath)
-        {
-            var tempPath = Path.Combine(Path.GetTempPath(), Path.GetFileName(filePath));
-            File.Copy(filePath, tempPath, overwrite: true);
-            File.SetLastWriteTimeUtc(tempPath, DateTime.UtcNow);
-            return tempPath;
-        }
-
         /// <summary>
         /// Verify that GetSignatureHelp returns not null when the provided TextDocumentPosition
         /// has an associated ScriptParseInfo and the provided query has a function that should

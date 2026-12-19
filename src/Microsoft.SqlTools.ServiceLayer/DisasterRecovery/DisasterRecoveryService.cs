@@ -9,7 +9,6 @@ using Microsoft.Data.SqlClient;
 using System.Threading.Tasks;
 using Microsoft.SqlTools.Hosting.Protocol;
 using Microsoft.SqlTools.ServiceLayer.Admin;
-using Microsoft.SqlTools.ServiceLayer.Admin.Contracts;
 using Microsoft.SqlTools.ServiceLayer.Connection;
 using Microsoft.SqlTools.ServiceLayer.DisasterRecovery.Contracts;
 using Microsoft.SqlTools.ServiceLayer.DisasterRecovery.RestoreOperation;
@@ -126,7 +125,7 @@ namespace Microsoft.SqlTools.ServiceLayer.DisasterRecovery
         /// <param name="requestContext"></param>
         /// <returns></returns>
         internal async Task HandleBackupConfigInfoRequest(
-            DefaultDatabaseInfoParams optionsParams,
+            BackupConfigInfoParams optionsParams,
             RequestContext<BackupConfigInfoResponse> requestContext)
         {
             var response = new BackupConfigInfoResponse();
@@ -137,7 +136,7 @@ namespace Microsoft.SqlTools.ServiceLayer.DisasterRecovery
 
             if (connInfo != null)
             {
-                using (DatabaseTaskHelper helper = AdminService.CreateDatabaseTaskHelper(connInfo, databaseExists: true))
+                using (DatabaseTaskHelper helper = DatabaseTaskHelper.Create(connInfo, databaseExists: true))
                 {
                     using (SqlConnection sqlConn = ConnectionService.OpenSqlConnection(connInfo, "Backup"))
                     {
@@ -316,7 +315,7 @@ namespace Microsoft.SqlTools.ServiceLayer.DisasterRecovery
 
                 if (supported && connInfo != null)
                 {
-                    DatabaseTaskHelper helper = AdminService.CreateDatabaseTaskHelper(connInfo, databaseExists: true);
+                    DatabaseTaskHelper helper = DatabaseTaskHelper.Create(connInfo, databaseExists: true);
                     // Open a new connection to use for the backup, which will be closed when the backup task is completed
                     // (or an error occurs)
                     sqlConn = ConnectionService.OpenSqlConnection(connInfo, "Backup");

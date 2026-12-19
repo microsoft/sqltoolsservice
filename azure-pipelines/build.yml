@@ -52,7 +52,6 @@ parameters:
     type: object
     default:
     - 'Microsoft.SqlTools.ServiceLayer'
-    - 'Microsoft.SqlTools.Migration'
 
 steps:
 # .NET Core 2.1 SDK is installed for ESRP Code signing task,

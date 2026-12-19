@@ -9,7 +9,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Composition;
 using Microsoft.SqlServer.Management.Smo;
 using Microsoft.SqlTools.SqlCore.ObjectExplorer.Nodes;
 
@@ -159,8 +158,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class ServerChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.Server) }; }
@@ -190,8 +187,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class DatabasesChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.Databases) }; }
@@ -257,8 +252,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class ServerLevelSecurityChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.ServerLevelSecurity) }; }
@@ -317,8 +310,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class ServerLevelServerObjectsChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.ServerLevelServerObjects) }; }
@@ -361,8 +352,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class SystemDatabasesChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.SystemDatabases) }; }
@@ -398,8 +387,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class ServerLevelLoginsChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.ServerLevelLogins) }; }
@@ -422,8 +409,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class ServerLevelServerRolesChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.ServerLevelServerRoles) }; }
@@ -446,8 +431,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class ServerLevelCredentialsChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.ServerLevelCredentials) }; }
@@ -470,8 +453,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class ServerLevelCryptographicProvidersChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.ServerLevelCryptographicProviders) }; }
@@ -494,8 +475,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class ServerLevelServerAuditsChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.ServerLevelServerAudits) }; }
@@ -518,8 +497,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class ServerLevelServerAuditSpecificationsChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.ServerLevelServerAuditSpecifications) }; }
@@ -542,8 +519,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class ServerLevelEndpointsChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.ServerLevelEndpoints) }; }
@@ -566,8 +541,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class ServerLevelLinkedServersChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.ServerLevelLinkedServers) }; }
@@ -590,8 +563,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class ServerLevelServerTriggersChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.ServerLevelServerTriggers) }; }
@@ -614,8 +585,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class ServerLevelErrorMessagesChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.ServerLevelErrorMessages) }; }
@@ -638,8 +607,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class DatabaseChildFactory : SmoChildFactoryBase
     {
         public override bool PutFoldersAfterNodes => true;
@@ -817,8 +784,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class BuiltInSchemasChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.BuiltInSchemas) }; }
@@ -907,8 +872,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class ExpandableSchemaChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.ExpandableSchema) }; }
@@ -960,8 +923,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class TablesChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.Tables) }; }
@@ -1096,8 +1057,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class ViewsChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.Views) }; }
@@ -1173,8 +1132,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class SynonymsChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.Synonyms) }; }
@@ -1197,8 +1154,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class ProgrammabilityChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.Programmability) }; }
@@ -1269,8 +1224,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class ExpandableSchemaProgrammabilityChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.ExpandableSchemaProgrammability) }; }
@@ -1315,8 +1268,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class ExternalResourcesChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.ExternalResources) }; }
@@ -1348,8 +1299,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class ServiceBrokerChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.ServiceBroker) }; }
@@ -1404,8 +1353,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class StorageChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.Storage) }; }
@@ -1467,8 +1414,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class SecurityChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.Security) }; }
@@ -1567,8 +1512,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class SystemTablesChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.SystemTables) }; }
@@ -1604,8 +1547,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class DroppedLedgerTablesChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.DroppedLedgerTables) }; }
@@ -1655,8 +1596,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class ExternalTablesChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.ExternalTables) }; }
@@ -1692,8 +1631,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class TableChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.Table) }; }
@@ -1813,8 +1750,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class HistoryTableChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.HistoryTable) }; }
@@ -1867,8 +1802,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class ExternalTableChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.ExternalTable) }; }
@@ -1908,8 +1841,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class ColumnsChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.Columns) }; }
@@ -1960,8 +1891,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class DroppedLedgerColumnsChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.DroppedLedgerColumns) }; }
@@ -2000,8 +1929,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class KeysChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.Keys) }; }
@@ -2045,8 +1972,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class ConstraintsChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.Constraints) }; }
@@ -2069,8 +1994,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class TriggersChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.Triggers) }; }
@@ -2093,8 +2016,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class IndexesChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.Indexes) }; }
@@ -2139,8 +2060,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class StatisticsChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.Statistics) }; }
@@ -2163,8 +2082,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class SystemViewsChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.SystemViews) }; }
@@ -2200,8 +2117,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class DroppedLedgerViewsChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.DroppedLedgerViews) }; }
@@ -2238,8 +2153,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class ViewChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.View) }; }
@@ -2293,8 +2206,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class FunctionsChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.Functions) }; }
@@ -2339,8 +2250,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class SystemFunctionsChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.SystemFunctions) }; }
@@ -2378,8 +2287,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class DatabaseTriggersChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.DatabaseTriggers) }; }
@@ -2402,8 +2309,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class AssembliesChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.Assemblies) }; }
@@ -2426,8 +2331,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class TypesChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.Types) }; }
@@ -2479,8 +2382,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class SequencesChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.Sequences) }; }
@@ -2503,8 +2404,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class SystemDataTypesChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.SystemDataTypes) }; }
@@ -2578,8 +2477,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class UserDefinedDataTypesChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.UserDefinedDataTypes) }; }
@@ -2602,8 +2499,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class UserDefinedTableTypesChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.UserDefinedTableTypes) }; }
@@ -2624,8 +2519,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class UserDefinedTypesChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.UserDefinedTypes) }; }
@@ -2648,8 +2541,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class XmlSchemaCollectionsChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.XmlSchemaCollections) }; }
@@ -2672,8 +2563,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class UserDefinedTableTypeChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.UserDefinedTableType) }; }
@@ -2718,8 +2607,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class UserDefinedTableTypeColumnsChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.UserDefinedTableTypeColumns) }; }
@@ -2743,8 +2630,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class UserDefinedTableTypeKeysChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.UserDefinedTableTypeKeys) }; }
@@ -2788,8 +2673,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class UserDefinedTableTypeConstraintsChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.UserDefinedTableTypeConstraints) }; }
@@ -2812,8 +2695,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class SystemExactNumericsChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.SystemExactNumerics) }; }
@@ -2836,8 +2717,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class SystemApproximateNumericsChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.SystemApproximateNumerics) }; }
@@ -2860,8 +2739,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class SystemDateAndTimesChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.SystemDateAndTimes) }; }
@@ -2884,8 +2761,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class SystemCharacterStringsChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.SystemCharacterStrings) }; }
@@ -2908,8 +2783,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class SystemUnicodeCharacterStringsChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.SystemUnicodeCharacterStrings) }; }
@@ -2932,8 +2805,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class SystemBinaryStringsChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.SystemBinaryStrings) }; }
@@ -2956,8 +2827,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class SystemOtherDataTypesChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.SystemOtherDataTypes) }; }
@@ -2980,8 +2849,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class SystemClrDataTypesChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.SystemClrDataTypes) }; }
@@ -3004,8 +2871,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class SystemSpatialDataTypesChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.SystemSpatialDataTypes) }; }
@@ -3028,8 +2893,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class ExternalDataSourcesChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.ExternalDataSources) }; }
@@ -3052,8 +2915,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class ExternalFileFormatsChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.ExternalFileFormats) }; }
@@ -3076,8 +2937,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class StoredProceduresChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.StoredProcedures) }; }
@@ -3124,8 +2983,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class SystemStoredProceduresChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.SystemStoredProcedures) }; }
@@ -3161,8 +3018,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class StoredProcedureChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.StoredProcedure) }; }
@@ -3195,8 +3050,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class StoredProcedureParametersChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.StoredProcedureParameters) }; }
@@ -3220,8 +3073,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class TableValuedFunctionsChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.TableValuedFunctions) }; }
@@ -3267,8 +3118,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class SystemTableValuedFunctionsChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.SystemTableValuedFunctions) }; }
@@ -3314,8 +3163,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class TableValuedFunctionChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.TableValuedFunction) }; }
@@ -3348,8 +3195,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class TableValuedFunctionParametersChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.TableValuedFunctionParameters) }; }
@@ -3373,8 +3218,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class ScalarValuedFunctionsChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.ScalarValuedFunctions) }; }
@@ -3420,8 +3263,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class SystemScalarValuedFunctionsChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.SystemScalarValuedFunctions) }; }
@@ -3467,8 +3308,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class ScalarValuedFunctionChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.ScalarValuedFunction) }; }
@@ -3501,8 +3340,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class ScalarValuedFunctionParametersChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.ScalarValuedFunctionParameters) }; }
@@ -3526,8 +3363,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class AggregateFunctionsChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.AggregateFunctions) }; }
@@ -3548,8 +3383,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class AggregateFunctionChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.AggregateFunction) }; }
@@ -3582,8 +3415,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class AggregateFunctionParametersChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.AggregateFunctionParameters) }; }
@@ -3607,8 +3438,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class RemoteServiceBindingsChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.RemoteServiceBindings) }; }
@@ -3631,8 +3460,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class BrokerPrioritiesChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.BrokerPriorities) }; }
@@ -3655,8 +3482,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class FileGroupsChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.FileGroups) }; }
@@ -3677,8 +3502,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class FullTextCatalogsChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.FullTextCatalogs) }; }
@@ -3701,8 +3524,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class FullTextStopListsChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.FullTextStopLists) }; }
@@ -3725,8 +3546,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class SqlLogFilesChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.SqlLogFiles) }; }
@@ -3749,8 +3568,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class PartitionFunctionsChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.PartitionFunctions) }; }
@@ -3773,8 +3590,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class PartitionSchemesChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.PartitionSchemes) }; }
@@ -3797,8 +3612,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class SearchPropertyListsChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.SearchPropertyLists) }; }
@@ -3821,8 +3634,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class FileGroupChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.FileGroup) }; }
@@ -3846,8 +3657,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class FileGroupFilesChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.FileGroupFiles) }; }
@@ -3870,8 +3679,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class UsersChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.Users) }; }
@@ -3894,8 +3701,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class RolesChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.Roles) }; }
@@ -3926,8 +3731,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class SchemasChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.Schemas) }; }
@@ -3950,8 +3753,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class AsymmetricKeysChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.AsymmetricKeys) }; }
@@ -3974,8 +3775,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class CertificatesChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.Certificates) }; }
@@ -3998,8 +3797,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class SymmetricKeysChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.SymmetricKeys) }; }
@@ -4022,8 +3819,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class DatabaseEncryptionKeysChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.DatabaseEncryptionKeys) }; }
@@ -4046,8 +3841,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class MasterKeysChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.MasterKeys) }; }
@@ -4070,8 +3863,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class DatabaseAuditSpecificationsChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.DatabaseAuditSpecifications) }; }
@@ -4094,8 +3885,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class SecurityPoliciesChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.SecurityPolicies) }; }
@@ -4118,8 +3907,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class DatabaseScopedCredentialsChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.DatabaseScopedCredentials) }; }
@@ -4142,8 +3929,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class AlwaysEncryptedKeysChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.AlwaysEncryptedKeys) }; }
@@ -4175,8 +3960,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class DatabaseRolesChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.DatabaseRoles) }; }
@@ -4199,8 +3982,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class ApplicationRolesChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.ApplicationRoles) }; }
@@ -4223,8 +4004,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class ColumnMasterKeysChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.ColumnMasterKeys) }; }
@@ -4247,8 +4026,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class ColumnEncryptionKeysChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.ColumnEncryptionKeys) }; }
@@ -4271,8 +4048,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class MessageTypesChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.MessageTypes) }; }
@@ -4321,8 +4096,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class SystemMessageTypesChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.SystemMessageTypes) }; }
@@ -4360,8 +4133,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class ContractsChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.Contracts) }; }
@@ -4410,8 +4181,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class SystemContractsChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.SystemContracts) }; }
@@ -4449,8 +4218,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class QueuesChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.Queues) }; }
@@ -4499,8 +4266,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class SystemQueuesChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.SystemQueues) }; }
@@ -4538,8 +4303,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class ServicesChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.Services) }; }
@@ -4588,8 +4351,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
         }
     }
 
-    [Export(typeof(ChildFactory))]
-    [Shared]
     internal partial class SystemServicesChildFactory : SmoChildFactoryBase
     {
         public override IEnumerable<string> ApplicableParents() { return new[] { nameof(NodeTypes.SystemServices) }; }
@@ -5032,6 +4793,132 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
             }
             return filterProperties.ToArray();
         }
+    }
+
+    internal static class SmoChildFactories
+    {
+        internal static ChildFactory[] CreateAll() => new ChildFactory[]
+        {
+            new ServerChildFactory(),
+            new DatabasesChildFactory(),
+            new ServerLevelSecurityChildFactory(),
+            new ServerLevelServerObjectsChildFactory(),
+            new SystemDatabasesChildFactory(),
+            new ServerLevelLoginsChildFactory(),
+            new ServerLevelServerRolesChildFactory(),
+            new ServerLevelCredentialsChildFactory(),
+            new ServerLevelCryptographicProvidersChildFactory(),
+            new ServerLevelServerAuditsChildFactory(),
+            new ServerLevelServerAuditSpecificationsChildFactory(),
+            new ServerLevelEndpointsChildFactory(),
+            new ServerLevelLinkedServersChildFactory(),
+            new ServerLevelServerTriggersChildFactory(),
+            new ServerLevelErrorMessagesChildFactory(),
+            new DatabaseChildFactory(),
+            new BuiltInSchemasChildFactory(),
+            new ExpandableSchemaChildFactory(),
+            new TablesChildFactory(),
+            new ViewsChildFactory(),
+            new SynonymsChildFactory(),
+            new ProgrammabilityChildFactory(),
+            new ExpandableSchemaProgrammabilityChildFactory(),
+            new ExternalResourcesChildFactory(),
+            new ServiceBrokerChildFactory(),
+            new StorageChildFactory(),
+            new SecurityChildFactory(),
+            new SystemTablesChildFactory(),
+            new DroppedLedgerTablesChildFactory(),
+            new ExternalTablesChildFactory(),
+            new TableChildFactory(),
+            new HistoryTableChildFactory(),
+            new ExternalTableChildFactory(),
+            new ColumnsChildFactory(),
+            new DroppedLedgerColumnsChildFactory(),
+            new KeysChildFactory(),
+            new ConstraintsChildFactory(),
+            new TriggersChildFactory(),
+            new IndexesChildFactory(),
+            new StatisticsChildFactory(),
+            new SystemViewsChildFactory(),
+            new DroppedLedgerViewsChildFactory(),
+            new ViewChildFactory(),
+            new FunctionsChildFactory(),
+            new SystemFunctionsChildFactory(),
+            new DatabaseTriggersChildFactory(),
+            new AssembliesChildFactory(),
+            new TypesChildFactory(),
+            new SequencesChildFactory(),
+            new SystemDataTypesChildFactory(),
+            new UserDefinedDataTypesChildFactory(),
+            new UserDefinedTableTypesChildFactory(),
+            new UserDefinedTypesChildFactory(),
+            new XmlSchemaCollectionsChildFactory(),
+            new UserDefinedTableTypeChildFactory(),
+            new UserDefinedTableTypeColumnsChildFactory(),
+            new UserDefinedTableTypeKeysChildFactory(),
+            new UserDefinedTableTypeConstraintsChildFactory(),
+            new SystemExactNumericsChildFactory(),
+            new SystemApproximateNumericsChildFactory(),
+            new SystemDateAndTimesChildFactory(),
+            new SystemCharacterStringsChildFactory(),
+            new SystemUnicodeCharacterStringsChildFactory(),
+            new SystemBinaryStringsChildFactory(),
+            new SystemOtherDataTypesChildFactory(),
+            new SystemClrDataTypesChildFactory(),
+            new SystemSpatialDataTypesChildFactory(),
+            new ExternalDataSourcesChildFactory(),
+            new ExternalFileFormatsChildFactory(),
+            new StoredProceduresChildFactory(),
+            new SystemStoredProceduresChildFactory(),
+            new StoredProcedureChildFactory(),
+            new StoredProcedureParametersChildFactory(),
+            new TableValuedFunctionsChildFactory(),
+            new SystemTableValuedFunctionsChildFactory(),
+            new TableValuedFunctionChildFactory(),
+            new TableValuedFunctionParametersChildFactory(),
+            new ScalarValuedFunctionsChildFactory(),
+            new SystemScalarValuedFunctionsChildFactory(),
+            new ScalarValuedFunctionChildFactory(),
+            new ScalarValuedFunctionParametersChildFactory(),
+            new AggregateFunctionsChildFactory(),
+            new AggregateFunctionChildFactory(),
+            new AggregateFunctionParametersChildFactory(),
+            new RemoteServiceBindingsChildFactory(),
+            new BrokerPrioritiesChildFactory(),
+            new FileGroupsChildFactory(),
+            new FullTextCatalogsChildFactory(),
+            new FullTextStopListsChildFactory(),
+            new SqlLogFilesChildFactory(),
+            new PartitionFunctionsChildFactory(),
+            new PartitionSchemesChildFactory(),
+            new SearchPropertyListsChildFactory(),
+            new FileGroupChildFactory(),
+            new FileGroupFilesChildFactory(),
+            new UsersChildFactory(),
+            new RolesChildFactory(),
+            new SchemasChildFactory(),
+            new AsymmetricKeysChildFactory(),
+            new CertificatesChildFactory(),
+            new SymmetricKeysChildFactory(),
+            new DatabaseEncryptionKeysChildFactory(),
+            new MasterKeysChildFactory(),
+            new DatabaseAuditSpecificationsChildFactory(),
+            new SecurityPoliciesChildFactory(),
+            new DatabaseScopedCredentialsChildFactory(),
+            new AlwaysEncryptedKeysChildFactory(),
+            new DatabaseRolesChildFactory(),
+            new ApplicationRolesChildFactory(),
+            new ColumnMasterKeysChildFactory(),
+            new ColumnEncryptionKeysChildFactory(),
+            new MessageTypesChildFactory(),
+            new SystemMessageTypesChildFactory(),
+            new ContractsChildFactory(),
+            new SystemContractsChildFactory(),
+            new QueuesChildFactory(),
+            new SystemQueuesChildFactory(),
+            new ServicesChildFactory(),
+            new SystemServicesChildFactory(),
+        };
     }
 }
 

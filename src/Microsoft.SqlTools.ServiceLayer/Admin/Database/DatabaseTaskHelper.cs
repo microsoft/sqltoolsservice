@@ -8,6 +8,7 @@
 using Microsoft.SqlServer.Management.Common;
 using Microsoft.SqlServer.Management.Smo;
 using Microsoft.SqlTools.ServiceLayer.Admin.Contracts;
+using Microsoft.SqlTools.ServiceLayer.Connection;
 using Microsoft.SqlTools.ServiceLayer.Management;
 using Microsoft.SqlTools.Utility;
 using System;
@@ -45,6 +46,14 @@ namespace Microsoft.SqlTools.ServiceLayer.Admin
         {
             Initialize(context);
         }
+
+        /// <summary>
+        /// Creates a task helper for a connection
+        /// </summary>
+        /// <param name="connInfo">connection info</param>
+        /// <param name="databaseExists">flag indicating whether to create taskhelper for existing database or not</param>
+        internal static DatabaseTaskHelper Create(ConnectionInfo connInfo, bool databaseExists = false) =>
+            new DatabaseTaskHelper(CDataContainer.CreateDataContainer(connInfo, databaseExists));
 
         internal void Initialize(CDataContainer context)
         {

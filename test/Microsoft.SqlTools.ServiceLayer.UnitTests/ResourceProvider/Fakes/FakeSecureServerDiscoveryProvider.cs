@@ -12,8 +12,6 @@ using Microsoft.SqlTools.ResourceProvider.Core.Extensibility;
 
 namespace Microsoft.SqlTools.ServiceLayer.UnitTests.ResourceProvider.Fakes
 {
-    [Exportable("SqlServer", "azure", typeof(IServerDiscoveryProvider),
-        "Microsoft.SqlTools.ServiceLayer.UnitTests.ResourceProvider.Fakes.FakeSecureServerDiscoveryProvider")]
     public class FakeSecureServerDiscoveryProvider :  ExportableBase, IServerDiscoveryProvider, ISecureService
     {
         public FakeSecureServerDiscoveryProvider(IExportableMetadata metadata)
