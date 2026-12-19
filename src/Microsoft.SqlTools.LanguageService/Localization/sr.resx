@@ -245,6 +245,10 @@
     <value>Renaming an object of this type is not supported.</value>
     <comment></comment>
   </data>
+  <data name="RenameAmbiguousColumn" xml:space="preserve">
+    <value>Another column, or another object such as a table or data type, has this name in the files the rename would change, so the rename can't tell which one is meant or would rename both. Nothing was renamed.</value>
+    <comment></comment>
+  </data>
   <data name="ParameterizationDetails" xml:space="preserve">
     <value>{0} will be converted to a Microsoft.Data.SqlClient.SqlParameter object with the following properties: SqlDbType = {1}, Size = {2}, Precision = {3}, Scale = {4}, SqlValue = {5}</value>
     <comment>.

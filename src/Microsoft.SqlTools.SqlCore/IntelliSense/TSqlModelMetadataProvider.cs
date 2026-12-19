@@ -435,11 +435,56 @@ namespace Microsoft.SqlTools.SqlCore.IntelliSense
                 // name first (e.g. "dbo.Table.Column"); if the name is unqualified (e.g. just
                 // "Column"), fall back to every column that shares that final name part so the
                 // referencing files of the intended column are not missed.
+                bool isQualified = qualifiedName.IndexOf('.') > 0;
                 foreach (TSqlObject column in FindColumns(qualifiedName))
+                {
                     CollectReferencingSourceFiles(column, found);
+
+                    // A view or function that selects the column under its own name (SELECT description
+                    // FROM dbo.a) has an output column of that name, which the rename changes too, so the
+                    // files that use that output column change as well.
+                    if (isQualified)
+                    {
+                        foreach (TSqlObject passedOn in GetColumnAndPassThroughs(column).Skip(1))
+                            CollectReferencingSourceFiles(passedOn, found);
+                    }
+                }
             }
 
             return found;
+        }
+
+        /// <summary>
+        /// Returns <paramref name="column"/> followed by the view and function output columns that
+        /// pass it on under the same name, directly (CREATE VIEW v AS SELECT description FROM a) or
+        /// through another such column (CREATE VIEW v2 AS SELECT description FROM v). Renaming the
+        /// column renames all of them, since every identifier with the old name in those views and
+        /// functions is rewritten. An output column with another name (a.description AS details) isn't
+        /// included: it keeps its name.
+        /// </summary>
+        private static List<TSqlObject> GetColumnAndPassThroughs(TSqlObject column)
+        {
+            var result = new List<TSqlObject> { column };
+            if (column.Name?.Parts == null || column.Name.Parts.Count == 0)
+                return result;
+
+            string columnName = column.Name.Parts[column.Name.Parts.Count - 1];
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { string.Join(".", column.Name.Parts) };
+            for (int i = 0; i < result.Count; i++)
+            {
+                foreach (TSqlObject dependent in result[i].GetReferencing(DacQueryScopes.All))
+                {
+                    if (dependent.ObjectType == ModelSchema.Column &&
+                        dependent.Name?.Parts != null && dependent.Name.Parts.Count >= 2 &&
+                        string.Equals(dependent.Name.Parts[dependent.Name.Parts.Count - 1], columnName, StringComparison.OrdinalIgnoreCase) &&
+                        seen.Add(string.Join(".", dependent.Name.Parts)))
+                    {
+                        result.Add(dependent);
+                    }
+                }
+            }
+
+            return result;
         }
 
         /// <summary>
@@ -567,6 +612,13 @@ namespace Microsoft.SqlTools.SqlCore.IntelliSense
         }
 
         /// <summary>
+        /// Whether <paramref name="qualifiedName"/> names a column (e.g. "dbo.Table.Column") rather
+        /// than a top-level object.
+        /// </summary>
+        public bool IsColumnName(string qualifiedName) =>
+            !string.IsNullOrEmpty(qualifiedName) && FindObject(qualifiedName) == null && FindColumns(qualifiedName).Any();
+
+        /// <summary>
         /// Returns the source file that defines <paramref name="qualifiedName"/>, resolving both
         /// top-level objects and columns. A column resolves to its own source file, or, if DacFx
         /// reports none, to the parent table's file. Returns <c>null</c> when unresolved.
@@ -617,6 +669,305 @@ namespace Microsoft.SqlTools.SqlCore.IntelliSense
                     o.Name?.Parts != null && o.Name.Parts.Count > 0 &&
                     string.Equals(o.Name.Parts[o.Name.Parts.Count - 1], lastPart, StringComparison.OrdinalIgnoreCase));
             return obj?.Name?.Parts != null ? string.Join(".", obj.Name.Parts) : null;
+        }
+
+        /// <summary>
+        /// Resolves an unqualified column name (e.g. "description") to the single column it denotes
+        /// when read from <paramref name="filePath"/>, and returns that column's full name (e.g.
+        /// "dbo.a.description").
+        /// <para>
+        /// Several tables can have a column with the same name, and an unqualified lookup would
+        /// match all of them. The column is the only one defined in <paramref name="filePath"/>,
+        /// when the file references no other (the cursor is on a <c>CREATE TABLE</c> column), or the
+        /// only one referenced by an object defined in <paramref name="filePath"/>, when the file
+        /// defines none (the cursor is in a query on that table). A reference to a view or function
+        /// column that passes a table column on under the same name counts as a reference to the
+        /// table column. This holds even when only one table has a column with that name: a file
+        /// that uses none of them, such as a query on a view that only has an output column of that
+        /// name (<c>SELECT 1 AS Id</c>), doesn't name that table's column.
+        /// </para>
+        /// </summary>
+        /// <param name="columnName">The unqualified column name.</param>
+        /// <param name="filePath">Path of the project file the name was read from.</param>
+        /// <param name="isAmbiguous">
+        /// <c>true</c> when a table has a column with this name and the file does not single out one
+        /// table's column.
+        /// </param>
+        /// <returns>The column's full name, or <c>null</c> when no single column matches.</returns>
+        public string? ResolveUnqualifiedColumnName(string columnName, string? filePath, out bool isAmbiguous)
+        {
+            isAmbiguous = false;
+            if (string.IsNullOrEmpty(columnName) || columnName.IndexOf('.') >= 0)
+                return null;
+
+            List<TSqlObject> candidates = GetTableColumnsNamed(columnName);
+            if (candidates.Count == 0)
+                return null;
+
+            List<TSqlObject> defined = candidates
+                .Where(c => IsSameFile(GetColumnSourceFile(c), filePath))
+                .ToList();
+            List<TSqlObject> referencedElsewhere = candidates
+                .Except(defined)
+                .Where(c => GetColumnAndPassThroughs(c)
+                    .SelectMany(column => column.GetReferencing(DacQueryScopes.All))
+                    .Any(dep => IsSameFile(dep.GetSourceInformation()?.SourceName, filePath)))
+                .ToList();
+
+            // A file that defines one of the columns and also references another one (e.g. a
+            // foreign key to a same-named column) doesn't say which one the cursor is on.
+            List<TSqlObject> narrowed = defined.Count == 1 && referencedElsewhere.Count == 0
+                ? defined
+                : defined.Count == 0 && referencedElsewhere.Count == 1
+                    ? referencedElsewhere
+                    : new List<TSqlObject>();
+
+            if (narrowed.Count != 1)
+            {
+                isAmbiguous = true;
+                return null;
+            }
+
+            return string.Join(".", narrowed[0].Name.Parts);
+        }
+
+        /// <summary>
+        /// Whether any of <paramref name="filePaths"/> defines or references something with the name
+        /// of <paramref name="fullName"/> that isn't renamed with it. Rename rewrites every identifier
+        /// with the old name in the files it changes, so in such a file it would also rename that
+        /// other thing. For a column (e.g. "dbo.Customers.CustomerId") that is:
+        /// <list type="bullet">
+        ///   <item>another table's column, for example through a foreign key to it, with no refactorlog
+        ///   entry, so publish would drop and re-create it;</item>
+        ///   <item>a view, function or table type column that doesn't pass this column on
+        ///   (<c>SELECT 1 AS CustomerId</c>), or, when the column being renamed is a view or function
+        ///   column, the table column it passes on;</item>
+        ///   <item>a table, view, schema, data type or other object with that name, for example the
+        ///   table <c>dbo.Status</c> that a <c>Status</c> column's foreign key references.</item>
+        /// </list>
+        /// For a table or other object (e.g. "dbo.Status"), it's anything else with that name, such as
+        /// the column <c>dbo.Orders.Status</c>, the table <c>sales.Status</c> or a column of
+        /// <c>dbo.Status</c> itself named <c>Status</c>.
+        /// Objects of referenced databases and system objects count when the model has them (a dacpac
+        /// reference, or a master reference for <c>sys</c> views), and so does another database's
+        /// object that a file names, such as <c>[OtherDb].dbo.b.description</c>, with the database
+        /// name. Extended properties follow the rename and don't count, but the objects they
+        /// describe do.
+        /// </summary>
+        /// <param name="fullName">Full name of the column or object being renamed.</param>
+        /// <param name="filePaths">The files the rename would change.</param>
+        /// <returns><c>false</c> when <paramref name="fullName"/> isn't a schema-qualified column or object.</returns>
+        public bool FilesUseAnotherSameNamedObject(string fullName, IEnumerable<string> filePaths)
+        {
+            if (string.IsNullOrEmpty(fullName) || filePaths == null)
+                return false;
+
+            int lastDot = fullName.LastIndexOf('.');
+            if (lastDot <= 0 || lastDot == fullName.Length - 1)
+                return false;
+
+            TSqlObject? column = FindColumns(fullName).FirstOrDefault();
+            TSqlObject? target = column ?? FindObject(fullName);
+            if (target?.Name?.Parts == null || target.Name.Parts.Count == 0)
+                return false;
+
+            IList<string> targetParts = target.Name.Parts;
+            string name = targetParts[targetParts.Count - 1];
+            var renamed = new HashSet<string>(
+                column != null ? GetColumnAndPassThroughs(column).Select(c => string.Join(".", c.Name.Parts)) : new[] { string.Join(".", targetParts) },
+                StringComparer.OrdinalIgnoreCase);
+
+            foreach (TSqlObject used in GetObjectsUsedByFiles(filePaths))
+            {
+                if (used.ObjectType == ModelSchema.ExtendedProperty || used.Name?.Parts == null)
+                    continue;
+                if (renamed.Contains(string.Join(".", used.Name.Parts)))
+                    continue;
+                // A table's own columns and indexes, or a procedure's parameters, start with its name,
+                // which is renamed with it. Only their own names count, such as a column of dbo.Status
+                // that is itself named Status.
+                IEnumerable<string> parts = column == null && IsNamedUnder(used.Name.Parts, targetParts)
+                    ? used.Name.Parts.Skip(targetParts.Count)
+                    : used.Name.Parts;
+                if (parts.Any(part => string.Equals(part, name, StringComparison.OrdinalIgnoreCase)))
+                    return true;
+            }
+
+            // Another database's objects, such as [OtherDb].dbo.b.description, are never the renamed
+            // object. The database name counts too: rename would rewrite it as well.
+            foreach (ObjectIdentifier otherDatabaseName in GetOtherDatabaseNamesUsedByFiles(filePaths))
+            {
+                if (otherDatabaseName.ExternalParts.Concat(otherDatabaseName.Parts ?? (IEnumerable<string>)Array.Empty<string>())
+                        .Any(part => string.Equals(part, name, StringComparison.OrdinalIgnoreCase)))
+                    return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Whether <paramref name="filePath"/> defines or references a column named
+        /// <paramref name="columnName"/>, of any table, view or function, in any scope, including
+        /// another database's column that the file names, such as <c>[OtherDb].dbo.b.Status</c>.
+        /// </summary>
+        public bool FileUsesColumnNamed(string columnName, string filePath)
+        {
+            if (string.IsNullOrEmpty(columnName) || string.IsNullOrEmpty(filePath))
+                return false;
+
+            bool IsColumnNamed(IList<string>? parts) =>
+                parts != null && parts.Count >= 2 &&
+                string.Equals(parts[parts.Count - 1], columnName, StringComparison.OrdinalIgnoreCase);
+
+            string[] files = { filePath };
+            return GetObjectsUsedByFiles(files).Any(used => used.ObjectType == ModelSchema.Column && IsColumnNamed(used.Name?.Parts)) ||
+                // Another database's schema.table.column; its objects aren't resolved, so only the name says so.
+                GetOtherDatabaseNamesUsedByFiles(files).Any(other => other.Parts?.Count >= 3 && IsColumnNamed(other.Parts));
+        }
+
+        /// <summary>
+        /// Everything the user-defined objects of <paramref name="filePaths"/> are or use: see
+        /// <see cref="GetObjectAndWhatItUses"/>.
+        /// </summary>
+        private IEnumerable<TSqlObject> GetObjectsUsedByFiles(IEnumerable<string> filePaths) =>
+            GetObjectsDefinedInFiles(filePaths).SelectMany(GetObjectAndWhatItUses);
+
+        /// <summary>
+        /// The names of the other-database objects that the user-defined objects of
+        /// <paramref name="filePaths"/> and their children reference, such as
+        /// <c>[OtherDb].[dbo].[b].[description]</c> (the database is in
+        /// <see cref="ObjectIdentifier.ExternalParts"/>). DacFx records these references by name and
+        /// doesn't resolve them to model objects, so <see cref="TSqlObject.GetReferenced(DacExternalQueryScopes)"/>
+        /// doesn't return them.
+        /// </summary>
+        private IEnumerable<ObjectIdentifier> GetOtherDatabaseNamesUsedByFiles(IEnumerable<string> filePaths)
+        {
+            foreach (TSqlObject obj in GetObjectsDefinedInFiles(filePaths))
+            {
+                foreach (TSqlObject user in new[] { obj }.Concat(obj.GetChildren(DacQueryScopes.All)))
+                {
+                    foreach (ModelRelationshipInstance reference in user.GetReferencedRelationshipInstances(DacExternalQueryScopes.All))
+                    {
+                        ObjectIdentifier? referenced = reference.ObjectName;
+                        if (referenced?.ExternalParts != null && referenced.ExternalParts.Count > 0)
+                            yield return referenced;
+                    }
+                }
+            }
+        }
+
+        /// <summary>The user-defined objects whose source is one of <paramref name="filePaths"/>.</summary>
+        private IEnumerable<TSqlObject> GetObjectsDefinedInFiles(IEnumerable<string> filePaths)
+        {
+            var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string path in filePaths)
+            {
+                string? fullPath = GetFullPathOrNull(path);
+                if (fullPath != null)
+                    files.Add(fullPath);
+            }
+
+            foreach (TSqlObject obj in _model.GetObjects(DacQueryScopes.UserDefined))
+            {
+                string? source = GetFullPathOrNull(obj.GetSourceInformation()?.SourceName);
+                if (source != null && files.Contains(source))
+                    yield return obj;
+            }
+        }
+
+        private static bool IsNamedUnder(IList<string> parts, IList<string> parentParts)
+        {
+            if (parts.Count <= parentParts.Count)
+                return false;
+            for (int i = 0; i < parentParts.Count; i++)
+            {
+                if (!string.Equals(parts[i], parentParts[i], StringComparison.OrdinalIgnoreCase))
+                    return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// <paramref name="obj"/>, its children (such as a table's columns), and everything they
+        /// reference in any scope: tables, columns, schemas, data types, and objects of referenced
+        /// databases. Another database's objects aren't resolved, so they aren't among them: see
+        /// <see cref="GetOtherDatabaseNamesUsedByFiles"/>.
+        /// </summary>
+        private static IEnumerable<TSqlObject> GetObjectAndWhatItUses(TSqlObject obj)
+        {
+            yield return obj;
+            foreach (TSqlObject referenced in obj.GetReferenced(DacQueryScopes.All))
+                yield return referenced;
+            foreach (TSqlObject child in obj.GetChildren(DacQueryScopes.All))
+            {
+                yield return child;
+                foreach (TSqlObject referenced in child.GetReferenced(DacQueryScopes.All))
+                    yield return referenced;
+            }
+        }
+
+        private static string? GetFullPathOrNull(string? path)
+        {
+            if (string.IsNullOrEmpty(path))
+                return null;
+            try
+            {
+                return System.IO.Path.GetFullPath(path);
+            }
+            catch (Exception)
+            {
+                return path;
+            }
+        }
+
+        /// <summary>
+        /// Table columns named <paramref name="columnName"/>, in every table. Only table columns: a
+        /// view or function that selects the column exposes a column of the same name, and that
+        /// file would otherwise "define" it.
+        /// </summary>
+        private List<TSqlObject> GetTableColumnsNamed(string columnName)
+        {
+            return _model.GetObjects(DacQueryScopes.UserDefined, ModelSchema.Table)
+                .SelectMany(GetColumnChildren)
+                .Where(c => c.Name?.Parts != null && c.Name.Parts.Count >= 2 &&
+                    string.Equals(c.Name.Parts[c.Name.Parts.Count - 1], columnName, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+        }
+
+        /// <summary>
+        /// Returns the source file of <paramref name="column"/>, or of its parent object when DacFx
+        /// reports no source for the column itself.
+        /// </summary>
+        private string? GetColumnSourceFile(TSqlObject column)
+        {
+            string? source = column.GetSourceInformation()?.SourceName;
+            if (source != null)
+                return source;
+
+            string parentName = string.Join(".", column.Name.Parts.Take(column.Name.Parts.Count - 1));
+            lock (_sourceLock)
+            {
+                return _sourceLocations.TryGetValue(parentName, out SourceInformation? parentSi)
+                    ? parentSi?.SourceName
+                    : null;
+            }
+        }
+
+        private static bool IsSameFile(string? path1, string? path2)
+        {
+            if (string.IsNullOrEmpty(path1) || string.IsNullOrEmpty(path2))
+                return false;
+            try
+            {
+                return string.Equals(
+                    System.IO.Path.GetFullPath(path1),
+                    System.IO.Path.GetFullPath(path2),
+                    StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception)
+            {
+                return string.Equals(path1, path2, StringComparison.OrdinalIgnoreCase);
+            }
         }
 
         /// <summary>

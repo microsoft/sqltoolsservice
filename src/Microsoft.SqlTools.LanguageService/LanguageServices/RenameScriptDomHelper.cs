@@ -96,8 +96,10 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
         /// object named <paramref name="objectName"/> appears, by walking the file's ScriptDom AST.
         /// Matches both identifiers and the level-name arguments of the extended-property procedures.
         /// Reads the file content from disk — the same source the DacFx model is built from.
+        /// With <paramref name="renameStringLiteralAliases"/>, for a column rename, also matches a
+        /// string-literal column alias with the name over an expression that uses it.
         /// </summary>
-        public static IEnumerable<Location> FindNameLocationsInFile(string filePath, string objectName)
+        public static IEnumerable<Location> FindNameLocationsInFile(string filePath, string objectName, bool renameStringLiteralAliases = false)
         {
             // Read directly from disk to stay consistent with the DacFx model, which is built from
             // the saved project files. The workspace buffer cache is not used here because it can
@@ -111,7 +113,7 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
                 return Array.Empty<Location>();
 
             string fileUri = new Uri(filePath).AbsoluteUri;
-            var visitor = new RenameLocationVisitor(objectName, fileUri);
+            var visitor = new RenameLocationVisitor(objectName, fileUri, renameStringLiteralAliases);
             fragment.Accept(visitor);
             return visitor.Locations;
         }
@@ -168,6 +170,31 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
             var visitor = new AliasVisitor(line0 + 1, col0 + 1);
             fragment.Accept(visitor);
             return visitor.IsOnAlias;
+        }
+
+        /// <summary>
+        /// Whether the name under the cursor qualifies another name: it is followed by a dot, as the
+        /// schema is in <c>sales.t</c> or the table in <c>t.Id</c>. Such a name is never a column.
+        /// </summary>
+        /// <param name="sqlText">The full text of the editor buffer.</param>
+        /// <param name="line0">0-based cursor line.</param>
+        /// <param name="col0">0-based cursor column.</param>
+        public static bool IsCursorOnQualifier(string sqlText, int line0, int col0)
+        {
+            if (string.IsNullOrEmpty(sqlText))
+                return false;
+
+            IList<TSqlParserToken> tokens = ParseTokens(sqlText);
+            if (tokens == null)
+                return false;
+
+            int index = FindTokenIndexAt(tokens, line0 + 1, col0 + 1);
+            if (index < 0)
+                return false;
+
+            int next = index + 1;
+            while (next < tokens.Count && IsTrivia(tokens[next])) next++;
+            return next < tokens.Count && tokens[next].TokenType == TSqlTokenType.Dot;
         }
 
         private static TSql160Parser CreateParser() => new TSql160Parser(initialQuotedIdentifiers: true);
@@ -282,13 +309,15 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
         {
             private readonly string objectName;
             private readonly string fileUri;
+            private readonly bool renameStringLiteralAliases;
 
             public List<Location> Locations { get; } = new();
 
-            public RenameLocationVisitor(string objectName, string fileUri)
+            public RenameLocationVisitor(string objectName, string fileUri, bool renameStringLiteralAliases)
             {
                 this.objectName = objectName;
                 this.fileUri = fileUri;
+                this.renameStringLiteralAliases = renameStringLiteralAliases;
             }
 
             public override void Visit(Identifier node)
@@ -318,13 +347,62 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
                     if (param.ParameterValue is StringLiteral literal &&
                         string.Equals(literal.Value, this.objectName, StringComparison.OrdinalIgnoreCase))
                     {
-                        // Emit only the inner text span, skipping the optional N prefix and the quotes,
-                        // so a rename rewrites the name and leaves the literal syntax intact.
-                        int offset = literal.IsNational ? 2 : 1;
-                        int innerLength = literal.FragmentLength - (literal.IsNational ? 3 : 2);
-                        AddSpan(literal.StartLine, literal.StartColumn + offset, innerLength);
+                        AddLiteralInnerSpan(literal);
                     }
                 }
+            }
+
+            public override void Visit(SelectScalarExpression node)
+            {
+                // A string-literal alias with the old name, over an expression that uses the name
+                // (description AS 'description', (description) AS 'description',
+                // 'description' = UPPER(t.description)), is renamed as an identifier alias would be: the
+                // rewrite changes the expression, and a view column the rename follows to its readers
+                // must keep the name they read. An alias of an expression that doesn't use the name
+                // (1 AS 'description') is a label of its own and stays, as do other string literals.
+                // Only a column rename follows output columns, so for a table or other object every
+                // literal alias stays: SELECT Customers.Name AS 'Customers' keeps its result label.
+                if (this.renameStringLiteralAliases &&
+                    node.ColumnName?.ValueExpression is StringLiteral literal &&
+                    string.Equals(literal.Value, this.objectName, StringComparison.OrdinalIgnoreCase) &&
+                    node.Expression != null && UsesIdentifier(node.Expression, this.objectName))
+                {
+                    AddLiteralInnerSpan(literal);
+                }
+            }
+
+            /// <summary>Whether <paramref name="fragment"/> contains an identifier named <paramref name="name"/>.</summary>
+            private static bool UsesIdentifier(TSqlFragment fragment, string name)
+            {
+                var finder = new IdentifierFinder(name);
+                fragment.Accept(finder);
+                return finder.Found;
+            }
+
+            private sealed class IdentifierFinder : TSqlFragmentVisitor
+            {
+                private readonly string name;
+
+                public IdentifierFinder(string name) => this.name = name;
+
+                public bool Found { get; private set; }
+
+                public override void Visit(Identifier node)
+                {
+                    if (string.Equals(node.Value, this.name, StringComparison.OrdinalIgnoreCase))
+                        Found = true;
+                }
+            }
+
+            /// <summary>
+            /// Adds the inner text span of <paramref name="literal"/>, skipping the optional N prefix and
+            /// the quotes, so a rename rewrites the name and leaves the literal syntax intact.
+            /// </summary>
+            private void AddLiteralInnerSpan(StringLiteral literal)
+            {
+                int offset = literal.IsNational ? 2 : 1;
+                int innerLength = literal.FragmentLength - (literal.IsNational ? 3 : 2);
+                AddSpan(literal.StartLine, literal.StartColumn + offset, innerLength);
             }
 
             private static bool IsLevelNameRole(string role) =>

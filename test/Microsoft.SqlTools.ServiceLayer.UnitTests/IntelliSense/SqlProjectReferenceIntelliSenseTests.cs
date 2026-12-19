@@ -260,6 +260,75 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.IntelliSense
             Assert.IsNotNull(provider.Server.Databases["GoodDb"]?.Schemas["dbo"]?.Tables["GoodTable"]);
         }
 
+        /// <summary>
+        /// Renaming a column rewrites every identifier with its name in the files it changes, so a file
+        /// that also reads a same-named column of a referenced database, or of a system view, makes the
+        /// rename refuse.
+        /// </summary>
+        [Test]
+        public void FilesUseAnotherSameNamedObject_SeesColumnsOfReferencedDatabasesAndSystemViews()
+        {
+            string dacpacPath = Path.Combine(workingDirectory, "Shared.dacpac");
+            ProjectReferenceResolverTests.SaveDacpac(dacpacPath, "CREATE TABLE [dbo].[b] ([id] INT NOT NULL, [description] NVARCHAR(50) NULL);");
+            string projectPath = CreateProject("Main");
+            string projectDir = Path.GetDirectoryName(projectPath)!;
+            SqlProject project = SqlProject.OpenProject(projectPath);
+            project.Properties.TargetSqlPlatform = SqlPlatforms.Sql160;
+            project.SqlObjectScripts.Add(new SqlObjectScript("a.sql"), "CREATE TABLE [dbo].[a] ([id] INT NOT NULL, [description] NVARCHAR(50) NULL, [name] SYSNAME NOT NULL);");
+            project.SqlObjectScripts.Add(new SqlObjectScript("getA.sql"), "CREATE PROCEDURE [dbo].[getA] AS SELECT [description] FROM [dbo].[a];");
+            project.SqlObjectScripts.Add(new SqlObjectScript("copyBToA.sql"),
+                "CREATE PROCEDURE [dbo].[copyBToA] AS INSERT [dbo].[a] ([id], [description], [name]) SELECT [id], [description], N'b' FROM [dbo].[b];");
+            project.SqlObjectScripts.Add(new SqlObjectScript("listTables.sql"),
+                "CREATE PROCEDURE [dbo].[listTables] AS SELECT t.[name], a.[name] AS [aName] FROM [sys].[tables] AS t CROSS JOIN [dbo].[a] AS a;");
+            project.DatabaseReferences.Add(new DacpacReference(RelativeTo(projectPath, dacpacPath), suppressMissingDependencies: false));
+            project.DatabaseReferences.Add(new SystemDatabaseReference(SystemDatabase.Master, suppressMissingDependencies: false, "master"));
+
+            using TSqlModel model = TSqlModelBuilder.LoadModel(SqlProject.OpenProject(projectPath));
+            var provider = new TSqlModelMetadataProvider(model, "Main");
+            Assert.IsEmpty(ProjectReferenceLoader.ApplyReferences(model, provider, Resolve(projectPath)));
+            string[] Files(params string[] names) => names.Select(n => Path.Combine(projectDir, n)).ToArray();
+
+            Assert.That(provider.FilesUseAnotherSameNamedObject("dbo.a.description", Files("a.sql", "getA.sql")), Is.False);
+            Assert.That(provider.FilesUseAnotherSameNamedObject("dbo.a.description", Files("a.sql", "getA.sql", "copyBToA.sql")), Is.True,
+                "copyBToA also reads dbo.b.description from the same-database dacpac");
+            Assert.That(provider.FilesUseAnotherSameNamedObject("dbo.a.name", Files("a.sql", "listTables.sql")), Is.True,
+                "listTables also reads sys.tables.name from the master reference");
+        }
+
+        /// <summary>
+        /// A column of another database's dacpac counts too, such as [OtherDb].dbo.b.description read
+        /// next to dbo.a.description. DacQueryScopes leaves other-database objects out.
+        /// </summary>
+        [Test]
+        public void FilesUseAnotherSameNamedObject_SeesColumnsOfOtherDatabaseReferences()
+        {
+            string dacpacPath = Path.Combine(workingDirectory, "Other.dacpac");
+            ProjectReferenceResolverTests.SaveDacpac(dacpacPath, "CREATE TABLE [dbo].[b] ([id] INT NOT NULL, [description] NVARCHAR(50) NULL);");
+            string projectPath = CreateProject("Main");
+            string projectDir = Path.GetDirectoryName(projectPath)!;
+            SqlProject project = SqlProject.OpenProject(projectPath);
+            project.Properties.TargetSqlPlatform = SqlPlatforms.Sql160;
+            project.SqlObjectScripts.Add(new SqlObjectScript("a.sql"), "CREATE TABLE [dbo].[a] ([id] INT NOT NULL, [description] NVARCHAR(50) NULL);");
+            project.SqlObjectScripts.Add(new SqlObjectScript("getA.sql"), "CREATE PROCEDURE [dbo].[getA] AS SELECT [description] FROM [dbo].[a];");
+            project.SqlObjectScripts.Add(new SqlObjectScript("copyOtherBToA.sql"),
+                "CREATE PROCEDURE [dbo].[copyOtherBToA] AS INSERT [dbo].[a] ([id], [description]) SELECT [id], [description] FROM [OtherDb].[dbo].[b];");
+            project.SqlObjectScripts.Add(new SqlObjectScript("readOtherB.sql"), "CREATE PROCEDURE [dbo].[readOtherB] AS SELECT b.[description] FROM [OtherDb].[dbo].[b] AS b;");
+            project.DatabaseReferences.Add(new DacpacReference(RelativeTo(projectPath, dacpacPath), suppressMissingDependencies: false, "OtherDb"));
+
+            using TSqlModel model = TSqlModelBuilder.LoadModel(SqlProject.OpenProject(projectPath));
+            var provider = new TSqlModelMetadataProvider(model, "Main");
+            Assert.IsEmpty(ProjectReferenceLoader.ApplyReferences(model, provider, Resolve(projectPath)));
+            string[] Files(params string[] names) => names.Select(n => Path.Combine(projectDir, n)).ToArray();
+
+            Assert.That(provider.FilesUseAnotherSameNamedObject("dbo.a.description", Files("a.sql", "getA.sql")), Is.False);
+            Assert.That(provider.FilesUseAnotherSameNamedObject("dbo.a.description", Files("a.sql", "getA.sql", "copyOtherBToA.sql")), Is.True,
+                "copyOtherBToA also reads [OtherDb].dbo.b.description");
+            Assert.That(provider.FileUsesColumnNamed("description", Path.Combine(projectDir, "readOtherB.sql")), Is.True,
+                "readOtherB reads [OtherDb].dbo.b.description");
+            Assert.That(provider.FileUsesColumnNamed("description", Path.Combine(projectDir, "getA.sql")), Is.True);
+            Assert.That(provider.FileUsesColumnNamed("id", Path.Combine(projectDir, "getA.sql")), Is.False);
+        }
+
         private string CreateProject(string name)
         {
             string projectPath = Path.Combine(workingDirectory, name, name + ".sqlproj");

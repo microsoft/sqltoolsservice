@@ -2051,15 +2051,23 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
         /// <param name="qualifiedNameOut">The resolved schema-qualified name (e.g. "dbo.Customers") used for refactorlog lookup; null on failure.</param>
         /// <param name="providerOut">The <see cref="TSqlModelMetadataProvider"/> resolved for the project; null on failure.</param>
         /// <param name="tokenTextOut">The bare (unbracketed) token text at the cursor; null on failure.</param>
+        /// <param name="isAmbiguousColumnOut">
+        /// <c>true</c> when rename can't change just the one object: the name is a column that several
+        /// tables share and the file does not single one out (the returned locations then cover every
+        /// same-named column), an unqualified name is both an object and a column the file uses, or a
+        /// file with locations also uses something else with that name.
+        /// </param>
         internal Location[] FindProjectSymbolLocations(
             string fileUri, int line0, int col0,
             out string qualifiedNameOut,
             out TSqlModelMetadataProvider providerOut,
-            out string tokenTextOut)
+            out string tokenTextOut,
+            out bool isAmbiguousColumnOut)
         {
             qualifiedNameOut = null;
             providerOut = null;
             tokenTextOut = null;
+            isAmbiguousColumnOut = false;
 
             if (ShouldSkipIntellisense(fileUri))
                 return null;
@@ -2091,6 +2099,7 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
             if (!RenameScriptDomHelper.TryResolveCursorName(scriptFile.Contents, line0, col0, out string tokenText, out string qualifiedName)
                 || string.IsNullOrWhiteSpace(tokenText))
                 return Array.Empty<Location>();
+            bool cursorNameIsQualified = qualifiedName != null;
 
             // Normalize schema-qualified names: strip leading db-prefix segments until
             // the model recognises the name (handles 3-part names like MyDb.dbo.Customers → dbo.Customers).
@@ -2111,7 +2120,37 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
             // Fallback: for unqualified or unresolved names, look up directly in the DacFx
             // model by the last name part. This works for project contexts where
             // MetadataDisplayInfoProvider is not available (FindCompletions would return nothing).
-            qualifiedName ??= provider.FindQualifiedNameByLastPart(tokenText) ?? tokenText;
+            if (qualifiedName == null)
+            {
+                // A name read after a qualifier that didn't resolve, such as b.Status with b an alias
+                // of [OtherDb].dbo.b, belongs to that qualifier, not to whichever object has its name.
+                string objectName = cursorNameIsQualified ? null : provider.FindQualifiedNameByLastPart(tokenText);
+                // A column and a table (or other object) can share a name, such as an Orders.Status
+                // column whose foreign key references the table dbo.Status. The token alone can't
+                // say which one is meant, and the object lookup would win even with the cursor on the
+                // column. When the file uses a column with this name, let rename refuse; Find All
+                // References keeps the object.
+                if (objectName != null && provider.FileUsesColumnNamed(tokenText, scriptFile.FilePath))
+                    isAmbiguousColumnOut = true;
+                qualifiedName = objectName ?? tokenText;
+            }
+
+            // A name that is still unqualified is a column (e.g. "description"), unless it is an
+            // object that qualifies another name, as the schema does in sales.t, even when a column
+            // has its name, as in CREATE TABLE sales.t (sales INT). A column can qualify a name too,
+            // as in [Location].Lat or payload.value(...). Same-named columns in other tables would
+            // all match it, so pin it to the one column this file defines or references (e.g.
+            // "dbo.a.description"). If the file doesn't single one out, keep the old behavior for
+            // Find All References and let rename refuse.
+            if (qualifiedName.IndexOf('.') < 0 &&
+                !(RenameScriptDomHelper.IsCursorOnQualifier(scriptFile.Contents, line0, col0) && provider.FindObject(qualifiedName) != null))
+            {
+                string columnName = provider.ResolveUnqualifiedColumnName(
+                    qualifiedName, scriptFile.FilePath, out bool isAmbiguousColumn);
+                if (columnName != null)
+                    qualifiedName = columnName;
+                isAmbiguousColumnOut = isAmbiguousColumnOut || isAmbiguousColumn;
+            }
 
             // Step 3: collect candidate files via DacFx dependency graph
             var candidateFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -2146,10 +2185,21 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
                 }
             }
 
+            // Each candidate file has every identifier with this name rewritten. A file that also uses
+            // something else with the name (for a column, another table's column, e.g. through a foreign
+            // key to it, or a table, schema or data type with that name; for a table, a column or another
+            // schema's table with that name) would get that renamed too, with no refactorlog entry.
+            // Treat that as ambiguous so rename refuses.
+            if (!isAmbiguousColumnOut && provider.FilesUseAnotherSameNamedObject(qualifiedName, candidateFiles))
+                isAmbiguousColumnOut = true;
+
+            // A column rename follows view columns that pass the column on, so the string-literal
+            // aliases naming those columns change with it. A table or other object rename leaves them.
+            bool renamesColumn = provider.IsColumnName(qualifiedName);
             var results = new List<Location>();
             foreach (string filePath in candidateFiles)
             {
-                try { results.AddRange(RenameScriptDomHelper.FindNameLocationsInFile(filePath, tokenText)); }
+                try { results.AddRange(RenameScriptDomHelper.FindNameLocationsInFile(filePath, tokenText, renamesColumn)); }
                 catch (Exception ex) { Logger.Verbose($"FindProjectSymbolLocations: error scanning '{filePath}': {ex.Message}"); }
             }
 
@@ -2161,7 +2211,7 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
 
         // Overload for callers that only need the locations (references handler, tests).
         internal Location[] FindProjectSymbolLocations(string fileUri, int line0, int col0)
-            => FindProjectSymbolLocations(fileUri, line0, col0, out _, out _, out _);
+            => FindProjectSymbolLocations(fileUri, line0, col0, out _, out _, out _, out _);
 
         /// <summary>
         /// Reparses a project file if it changed since its last parse. Call before
@@ -2198,6 +2248,10 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
 
             await requestContext.SendResult(locations ?? Array.Empty<Location>());
         }
+
+        private static bool IsBetweenApostrophes(string lineText, int startChar, int endChar) =>
+            lineText != null && startChar > 0 && endChar < lineText.Length &&
+            lineText[startChar - 1] == '\'' && lineText[endChar] == '\'';
 
         /// <summary>
         /// Determines why a rename cannot proceed and returns a user-facing error message,
@@ -2276,13 +2330,22 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
                 renameParams.Position.Character,
                 out string qualifiedName,
                 out TSqlModelMetadataProvider provider,
-                out string tokenText);
+                out string tokenText,
+                out bool isAmbiguousColumn);
 
             if (locations == null)
             {
                 // File is not a project file — client's prepareRename already handles this
                 // with the standard "open a project" message.
                 await requestContext.SendResult(null);
+                return;
+            }
+
+            // Renaming every same-named column would silently rename columns of other tables, and
+            // publishing would then drop and re-create them (data loss), so refuse instead.
+            if (isAmbiguousColumn)
+            {
+                await requestContext.SendResult(new SqlSymbolRenameResponse { Message = SR.RenameAmbiguousColumn });
                 return;
             }
 
@@ -2335,6 +2398,11 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
                         loc.Range.Start.Character,
                         loc.Range.End.Character,
                         renameParams.NewName);
+                    // A name inside a string literal (an extended-property level name, or a column
+                    // alias such as AS 'description') keeps its quotes, and an apostrophe in the new
+                    // name is doubled inside them.
+                    if (IsBetweenApostrophes(lineText, loc.Range.Start.Character, loc.Range.End.Character))
+                        newText = renameParams.NewName.Replace("'", "''");
                 }
                 catch (Exception ex)
                 {
@@ -2397,7 +2465,8 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
                 moveParams.Position.Character,
                 out string qualifiedName,
                 out TSqlModelMetadataProvider provider,
-                out string tokenText);
+                out string tokenText,
+                out _);
 
             if (locations == null || locations.Length == 0 || provider == null || qualifiedName == null)
             {
