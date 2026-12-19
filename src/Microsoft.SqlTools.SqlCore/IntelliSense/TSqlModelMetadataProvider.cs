@@ -726,9 +726,9 @@ namespace Microsoft.SqlTools.SqlCore.IntelliSense
 
         /// <summary>
         /// Whether any of <paramref name="filePaths"/> defines or references something with the name
-        /// of the column <paramref name="columnFullName"/> (e.g. "dbo.Customers.CustomerId") that isn't
-        /// renamed with it. Rename rewrites every identifier with the old name in the files it changes,
-        /// so in such a file it would also rename that other thing:
+        /// of <paramref name="fullName"/> that isn't renamed with it. Rename rewrites every identifier
+        /// with the old name in the files it changes, so in such a file it would also rename that
+        /// other thing. For a column (e.g. "dbo.Customers.CustomerId") that is:
         /// <list type="bullet">
         ///   <item>another table's column, for example through a foreign key to it, with no refactorlog
         ///   entry, so publish would drop and re-create it;</item>
@@ -738,31 +738,76 @@ namespace Microsoft.SqlTools.SqlCore.IntelliSense
         ///   <item>a table, view, schema, data type or other object with that name, for example the
         ///   table <c>dbo.Status</c> that a <c>Status</c> column's foreign key references.</item>
         /// </list>
+        /// For a table or other object (e.g. "dbo.Status"), it's anything else with that name, such as
+        /// the column <c>dbo.Orders.Status</c>, the table <c>sales.Status</c> or a column of
+        /// <c>dbo.Status</c> itself named <c>Status</c>.
         /// Objects of referenced databases and system objects count when the model has them (a dacpac
-        /// reference, or a master reference for <c>sys</c> views). The column's extended properties
-        /// follow the rename and don't count.
+        /// reference, or a master reference for <c>sys</c> views). Extended properties follow the
+        /// rename and don't count, but the objects they describe do.
         /// </summary>
-        /// <param name="columnFullName">Full name of the column being renamed.</param>
+        /// <param name="fullName">Full name of the column or object being renamed.</param>
         /// <param name="filePaths">The files the rename would change.</param>
-        /// <returns><c>false</c> when <paramref name="columnFullName"/> isn't a column.</returns>
-        public bool FilesUseAnotherSameNamedObject(string columnFullName, IEnumerable<string> filePaths)
+        /// <returns><c>false</c> when <paramref name="fullName"/> isn't a schema-qualified column or object.</returns>
+        public bool FilesUseAnotherSameNamedObject(string fullName, IEnumerable<string> filePaths)
         {
-            if (string.IsNullOrEmpty(columnFullName) || filePaths == null)
+            if (string.IsNullOrEmpty(fullName) || filePaths == null)
                 return false;
 
-            int lastDot = columnFullName.LastIndexOf('.');
-            if (lastDot <= 0 || lastDot == columnFullName.Length - 1)
+            int lastDot = fullName.LastIndexOf('.');
+            if (lastDot <= 0 || lastDot == fullName.Length - 1)
                 return false;
 
-            TSqlObject? column = FindColumns(columnFullName).FirstOrDefault();
-            if (column == null)
+            TSqlObject? column = FindColumns(fullName).FirstOrDefault();
+            TSqlObject? target = column ?? FindObject(fullName);
+            if (target?.Name?.Parts == null || target.Name.Parts.Count == 0)
                 return false;
 
-            string columnName = column.Name.Parts[column.Name.Parts.Count - 1];
+            IList<string> targetParts = target.Name.Parts;
+            string name = targetParts[targetParts.Count - 1];
             var renamed = new HashSet<string>(
-                GetColumnAndPassThroughs(column).Select(c => string.Join(".", c.Name.Parts)),
+                column != null ? GetColumnAndPassThroughs(column).Select(c => string.Join(".", c.Name.Parts)) : new[] { string.Join(".", targetParts) },
                 StringComparer.OrdinalIgnoreCase);
 
+            foreach (TSqlObject used in GetObjectsUsedByFiles(filePaths))
+            {
+                if (used.ObjectType == ModelSchema.ExtendedProperty || used.Name?.Parts == null)
+                    continue;
+                if (renamed.Contains(string.Join(".", used.Name.Parts)))
+                    continue;
+                // A table's own columns and indexes, or a procedure's parameters, start with its name,
+                // which is renamed with it. Only their own names count, such as a column of dbo.Status
+                // that is itself named Status.
+                IEnumerable<string> parts = column == null && IsNamedUnder(used.Name.Parts, targetParts)
+                    ? used.Name.Parts.Skip(targetParts.Count)
+                    : used.Name.Parts;
+                if (parts.Any(part => string.Equals(part, name, StringComparison.OrdinalIgnoreCase)))
+                    return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Whether <paramref name="filePath"/> defines or references a column named
+        /// <paramref name="columnName"/>, of any table, view or function, in any scope.
+        /// </summary>
+        public bool FileUsesColumnNamed(string columnName, string filePath)
+        {
+            if (string.IsNullOrEmpty(columnName) || string.IsNullOrEmpty(filePath))
+                return false;
+
+            return GetObjectsUsedByFiles(new[] { filePath }).Any(used =>
+                used.ObjectType == ModelSchema.Column &&
+                used.Name?.Parts != null && used.Name.Parts.Count >= 2 &&
+                string.Equals(used.Name.Parts[used.Name.Parts.Count - 1], columnName, StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>
+        /// Everything the user-defined objects of <paramref name="filePaths"/> are or use: see
+        /// <see cref="GetObjectAndWhatItUses"/>.
+        /// </summary>
+        private IEnumerable<TSqlObject> GetObjectsUsedByFiles(IEnumerable<string> filePaths)
+        {
             var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (string path in filePaths)
             {
@@ -778,17 +823,20 @@ namespace Microsoft.SqlTools.SqlCore.IntelliSense
                     continue;
 
                 foreach (TSqlObject used in GetObjectAndWhatItUses(obj))
-                {
-                    if (used.ObjectType == ModelSchema.ExtendedProperty || used.Name?.Parts == null)
-                        continue;
-                    if (used.ObjectType == ModelSchema.Column && renamed.Contains(string.Join(".", used.Name.Parts)))
-                        continue;
-                    if (used.Name.Parts.Any(part => string.Equals(part, columnName, StringComparison.OrdinalIgnoreCase)))
-                        return true;
-                }
+                    yield return used;
             }
+        }
 
-            return false;
+        private static bool IsNamedUnder(IList<string> parts, IList<string> parentParts)
+        {
+            if (parts.Count <= parentParts.Count)
+                return false;
+            for (int i = 0; i < parentParts.Count; i++)
+            {
+                if (!string.Equals(parts[i], parentParts[i], StringComparison.OrdinalIgnoreCase))
+                    return false;
+            }
+            return true;
         }
 
         /// <summary>

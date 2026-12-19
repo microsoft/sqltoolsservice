@@ -2140,9 +2140,10 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
         /// <param name="providerOut">The <see cref="TSqlModelMetadataProvider"/> resolved for the project; null on failure.</param>
         /// <param name="tokenTextOut">The bare (unbracketed) token text at the cursor; null on failure.</param>
         /// <param name="isAmbiguousColumnOut">
-        /// <c>true</c> when the name is a column that several tables share and either the file does
-        /// not single one out (the returned locations then cover every same-named column), or a file
-        /// with locations also uses another table's column of that name.
+        /// <c>true</c> when rename can't change just the one object: the name is a column that several
+        /// tables share and the file does not single one out (the returned locations then cover every
+        /// same-named column), an unqualified name is both an object and a column the file uses, or a
+        /// file with locations also uses something else with that name.
         /// </param>
         internal Location[] FindProjectSymbolLocations(
             string fileUri, int line0, int col0,
@@ -2206,7 +2207,18 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
             // Fallback: for unqualified or unresolved names, look up directly in the DacFx
             // model by the last name part. This works for project contexts where
             // MetadataDisplayInfoProvider is not available (FindCompletions would return nothing).
-            qualifiedName ??= provider.FindQualifiedNameByLastPart(tokenText) ?? tokenText;
+            if (qualifiedName == null)
+            {
+                string objectName = provider.FindQualifiedNameByLastPart(tokenText);
+                // A column and a table (or other object) can share a name, such as an Orders.Status
+                // column whose foreign key references the table dbo.Status. The token alone can't
+                // say which one is meant, and the object lookup would win even with the cursor on the
+                // column. When the file uses a column with this name, let rename refuse; Find All
+                // References keeps the object.
+                if (objectName != null && provider.FileUsesColumnNamed(tokenText, scriptFile.FilePath))
+                    isAmbiguousColumnOut = true;
+                qualifiedName = objectName ?? tokenText;
+            }
 
             // A name that is still unqualified is a column (e.g. "description"). Same-named
             // columns in other tables would all match it, so pin it to the one column this file
@@ -2218,7 +2230,7 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
                     qualifiedName, scriptFile.FilePath, out bool isAmbiguousColumn);
                 if (columnName != null)
                     qualifiedName = columnName;
-                isAmbiguousColumnOut = isAmbiguousColumn;
+                isAmbiguousColumnOut = isAmbiguousColumnOut || isAmbiguousColumn;
             }
 
             // Step 3: collect candidate files via DacFx dependency graph
@@ -2255,9 +2267,10 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
             }
 
             // Each candidate file has every identifier with this name rewritten. A file that also uses
-            // something else with the column's name (another table's column, e.g. through a foreign key
-            // to it, or a table, schema or data type with that name) would get that renamed too, with no
-            // refactorlog entry. Treat that as ambiguous so rename refuses.
+            // something else with the name (for a column, another table's column, e.g. through a foreign
+            // key to it, or a table, schema or data type with that name; for a table, a column or another
+            // schema's table with that name) would get that renamed too, with no refactorlog entry.
+            // Treat that as ambiguous so rename refuses.
             if (!isAmbiguousColumnOut && provider.FilesUseAnotherSameNamedObject(qualifiedName, candidateFiles))
                 isAmbiguousColumnOut = true;
 

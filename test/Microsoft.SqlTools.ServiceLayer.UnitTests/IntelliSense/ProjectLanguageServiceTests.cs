@@ -1882,6 +1882,7 @@ END
         private string _contextKey;
         private string _databaseName;
         private string _projectDir;
+        private TSqlModelMetadataProvider _metadataProvider;
 
         // Same SQL scripts as FindReferencesTests — identical line/column layout.
         private const string TableScript =
@@ -2020,6 +2021,7 @@ END
             _databaseName = Path.GetFileNameWithoutExtension(_projectPath);
 
             var metadataProvider = new TSqlModelMetadataProvider(_model, _databaseName);
+            _metadataProvider = metadataProvider;
             var parseOptions = new ParseOptions(
                 batchSeparator: "GO",
                 isQuotedIdentifierSet: true,
@@ -2519,7 +2521,7 @@ END
             Assert.That(provider.FilesUseAnotherSameNamedObject("dbo.a.description", new[] { aFile, getAFile, copyFile }), Is.True);
             // child.sql defines its own id column next to its foreign key to dbo.a.id
             Assert.That(provider.FilesUseAnotherSameNamedObject("dbo.a.id", new[] { aFile, childFile }), Is.True);
-            // Not a column
+            // A procedure: nothing else in these files is named getA
             Assert.That(provider.FilesUseAnotherSameNamedObject("dbo.getA", new[] { aFile, copyFile }), Is.False);
             Assert.That(provider.FilesUseAnotherSameNamedObject("description", new[] { aFile, copyFile }), Is.False);
         }
@@ -2657,6 +2659,7 @@ END
             Add("readSchema.sql", "CREATE PROCEDURE dbo.readSchema AS SELECT t.id, a.description FROM [description].t AS t CROSS JOIN dbo.a AS a;");
             Add("status.sql", "CREATE TABLE dbo.Status (Id INT NOT NULL PRIMARY KEY);");
             Add("orders.sql", "CREATE TABLE dbo.Orders (Id INT NOT NULL PRIMARY KEY, Status INT NULL REFERENCES dbo.Status (Id), [date] DATE NOT NULL, Total INT NULL);");
+            Add("code.sql", "CREATE TABLE dbo.Code (Code INT NOT NULL PRIMARY KEY);");
             var provider = new TSqlModelMetadataProvider(model, "Main");
 
             // The column's own extended property follows the rename.
@@ -2670,6 +2673,41 @@ END
             // [date] DATE: rename would rewrite the type name too.
             Assert.That(provider.FilesUseAnotherSameNamedObject("dbo.Orders.date", Files("orders.sql")), Is.True);
             Assert.That(provider.FilesUseAnotherSameNamedObject("dbo.Orders.Total", Files("orders.sql")), Is.False);
+
+            // The table dbo.Status: orders.sql also uses the column Orders.Status.
+            Assert.That(provider.FilesUseAnotherSameNamedObject("dbo.Status", Files("status.sql", "orders.sql")), Is.True);
+            // Its own column and primary key carry its name and are renamed with it.
+            Assert.That(provider.FilesUseAnotherSameNamedObject("dbo.Status", Files("status.sql")), Is.False);
+            // But a column of the table with the table's name would be renamed too.
+            Assert.That(provider.FilesUseAnotherSameNamedObject("dbo.Code", Files("code.sql")), Is.True);
+            Assert.That(provider.FileUsesColumnNamed("Status", Path.Combine(dir, "orders.sql")), Is.True);
+            Assert.That(provider.FileUsesColumnNamed("Status", Path.Combine(dir, "status.sql")), Is.False);
+        }
+
+        [Test]
+        public void FilesUseAnotherSameNamedObject_ChecksWhatASharedExtendedPropertyFileDescribes()
+        {
+            // A file with only extended properties, for dbo.a.description and dbo.b.description. Rename
+            // rewrites the @level2name of both.
+            string dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            using var model = new TSqlModel(SqlServerVersion.Sql160, new TSqlModelOptions());
+            void Add(string file, string script) => model.AddOrUpdateObjects(script, Path.Combine(dir, file), new TSqlObjectOptions());
+            string Property(string table) =>
+                "EXECUTE sp_addextendedproperty @name = N'MS_Description', @value = N'Notes', @level0type = N'SCHEMA', @level0name = N'dbo', " +
+                $"@level1type = N'TABLE', @level1name = N'{table}', @level2type = N'COLUMN', @level2name = N'description';";
+            Add("a.sql", "CREATE TABLE dbo.a (id INT NOT NULL PRIMARY KEY, description NVARCHAR(50) NULL);");
+            Add("b.sql", "CREATE TABLE dbo.b (id INT NOT NULL PRIMARY KEY, description NVARCHAR(50) NULL);");
+            Add("aProperty.sql", Property("a"));
+            Add("properties.sql", Property("a") + "\r\nGO\r\n" + Property("b"));
+            var provider = new TSqlModelMetadataProvider(model, "Main");
+
+            var files = provider.GetReferencingFilePaths("dbo.a.description").Select(Path.GetFileName).ToList();
+            Assert.That(files, Is.SupersetOf(new[] { "aProperty.sql", "properties.sql" }), "The property files are changed by the rename");
+            Assert.That(provider.FilesUseAnotherSameNamedObject("dbo.a.description",
+                new[] { Path.Combine(dir, "a.sql"), Path.Combine(dir, "aProperty.sql") }), Is.False);
+            Assert.That(provider.FilesUseAnotherSameNamedObject("dbo.a.description",
+                new[] { Path.Combine(dir, "a.sql"), Path.Combine(dir, "properties.sql") }), Is.True,
+                "properties.sql also describes dbo.b.description");
         }
 
         [Test]
@@ -2735,6 +2773,62 @@ END
                 $"The procedure reads the view's CustomerId column, which the rename changes. Keys: {string.Join(", ", files)}");
             Assert.That(files.Any(f => f.Contains("SalesCustomers.sql")), Is.False,
                 $"sales.Customers.CustomerId must not be renamed. Keys: {string.Join(", ", files)}");
+        }
+
+        [TestCase("Tables/Shipments.sql", 3, 7, TestName = "Cursor on the OrderStatus column")]
+        [TestCase("Tables/OrderStatus.sql", 0, 22, TestName = "Cursor on the OrderStatus table")]
+        public async Task HandleRenameRequest_ColumnAndTableWithTheSameName_IsRefused(string file, int line, int character)
+        {
+            // dbo.Shipments.OrderStatus has a foreign key to the table dbo.OrderStatus. Rename rewrites
+            // every identifier with the old name in the files it changes, so renaming either one would
+            // rename the other too, with a refactorlog entry for only one of them.
+            const string statusScript =
+                "CREATE TABLE [dbo].[OrderStatus]\n" +
+                "(\n" +
+                "    [Id] INT NOT NULL PRIMARY KEY\n" +
+                ");";
+            const string shipmentsScript =
+                "CREATE TABLE [dbo].[Shipments]\n" +
+                "(\n" +
+                "    [ShipmentId] INT NOT NULL PRIMARY KEY,\n" +
+                "    [OrderStatus] INT NULL REFERENCES [dbo].[OrderStatus] ([Id])\n" +
+                ");";
+            var scripts = new[] { ("Tables/OrderStatus.sql", statusScript), ("Tables/Shipments.sql", shipmentsScript) };
+            foreach (var (path, script) in scripts)
+            {
+                string[] parts = path.Split('/');
+                _project.SqlObjectScripts.Add(new SqlObjectScript(Path.Combine(parts)), script);
+                string fullPath = Path.Combine(_projectDir, Path.Combine(parts));
+                _model.AddOrUpdateObjects(script, fullPath, new TSqlObjectOptions());
+                // As when the file is saved, so the provider knows the new tables.
+                _metadataProvider.UpdateForFileChange(fullPath, deleted: false);
+            }
+            LoadAllFilesIntoWorkspace();
+            foreach (var (path, script) in scripts)
+            {
+                _workspaceService.Workspace.GetFileBuffer(GetFileUri(path), script);
+            }
+            _langService.InitializeProjectFileContexts(scripts.Select(s => GetFileUri(s.Item1)).ToArray(), _contextKey, _databaseName);
+
+            SqlSymbolRenameResponse result = null;
+            var ctx = new Mock<RequestContext<SqlSymbolRenameResponse>>();
+            ctx.Setup(rc => rc.SendResult(It.IsAny<SqlSymbolRenameResponse>()))
+               .Returns<SqlSymbolRenameResponse>(r => { result = r; return Task.FromResult(0); });
+
+            await _langService.HandleSqlRenameRequest(
+                new SqlSymbolRenameParams
+                {
+                    TextDocument = new TextDocumentIdentifier { Uri = GetFileUri(file) },
+                    Position = new Position { Line = line, Character = character },
+                    NewName = "ShipmentState"
+                },
+                ctx.Object);
+
+            Assert.That(result, Is.Not.Null);
+            Assert.That(result.Message, Is.EqualTo(LanguageServiceSR.RenameAmbiguousColumn),
+                $"Changes: {string.Join(", ", result.Changes?.Keys ?? Enumerable.Empty<string>())}");
+            Assert.That(result.Changes, Is.Null.Or.Empty, "Nothing should be renamed when the rename is refused");
+            Assert.That(result.RefactorLogContent, Is.Null.Or.Empty, "No refactorlog entry should be written when the rename is refused");
         }
 
         // ── Move to Schema (sql/moveToSchema) ────────────────────────────────
