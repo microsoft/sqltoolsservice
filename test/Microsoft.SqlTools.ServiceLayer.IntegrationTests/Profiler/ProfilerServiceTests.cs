@@ -6,6 +6,8 @@
 #nullable disable
 
 using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.SqlTools.Hosting.Protocol;
@@ -116,6 +118,119 @@ namespace Microsoft.SqlTools.ServiceLayer.IntegrationTests.Profiler
                     { }
                 }
             }
+        }
+
+        /// <summary>
+        /// The client creates a session and then starts it, which registers the same viewer twice.
+        /// Each batch must still show up once: one sql_batch_starting and one sql_batch_completed.
+        /// </summary>
+        [Test]
+        public async Task CreateThenStartDeliversEachBatchOnce()
+        {
+            using (SelfCleaningTempFile queryTempFile = new SelfCleaningTempFile())
+            {
+                var connectionResult = await LiveConnectionHelper.InitLiveConnectionInfoAsync("master", queryTempFile.FilePath);
+                string ownerUri = connectionResult.ConnectionInfo.OwnerUri;
+                ProfilerService profilerService = new ProfilerService();
+                var listener = new MarkerListener();
+                profilerService.SessionMonitor.AddSessionListener(listener);
+
+                var sessionName = await StartStandardSession(profilerService, ownerUri);
+                try
+                {
+                    var startContext = new Mock<RequestContext<StartProfilingResult>>();
+                    startContext.Setup(rc => rc.SendResult(It.IsAny<StartProfilingResult>())).Returns(Task.FromResult(0));
+                    await profilerService.HandleStartProfilingRequest(
+                        new StartProfilingParams { OwnerUri = ownerUri, SessionName = sessionName },
+                        startContext.Object);
+
+                    // give the live stream time to attach before running the batches
+                    Thread.Sleep(TimeSpan.FromSeconds(3));
+
+                    string runId = Guid.NewGuid().ToString("N");
+                    var markers = Enumerable.Range(0, 5).Select(i => $"profiler_marker_{runId}_{i}").ToList();
+                    using (var batchConnection = ConnectionService.OpenSqlConnection(connectionResult.ConnectionInfo))
+                    {
+                        foreach (var marker in markers)
+                        {
+                            using var command = batchConnection.CreateCommand();
+                            command.CommandText = $"SELECT '{marker}' AS marker;";
+                            command.ExecuteScalar();
+                        }
+                    }
+
+                    // MAX_DISPATCH_LATENCY is 5 seconds; wait for every completed event, then a little longer
+                    var deadline = DateTime.UtcNow.AddSeconds(30);
+                    while (DateTime.UtcNow < deadline && markers.Any(m => listener.Count(m, "sql_batch_completed") == 0))
+                    {
+                        Thread.Sleep(250);
+                    }
+                    Thread.Sleep(TimeSpan.FromSeconds(6));
+
+                    Assert.Multiple(() =>
+                    {
+                        foreach (var marker in markers)
+                        {
+                            Assert.That(listener.Count(marker, "sql_batch_starting"), Is.EqualTo(1), $"sql_batch_starting for {marker}");
+                            Assert.That(listener.Count(marker, "sql_batch_completed"), Is.EqualTo(1), $"sql_batch_completed for {marker}");
+                        }
+                    });
+
+                    var stopContext = new Mock<RequestContext<StopProfilingResult>>();
+                    stopContext.Setup(rc => rc.SendResult(It.IsAny<StopProfilingResult>())).Returns(Task.FromResult(0));
+                    await profilerService.HandleStopProfilingRequest(new StopProfilingParams { OwnerUri = ownerUri }, stopContext.Object);
+                }
+                finally
+                {
+                    DropSession(connectionResult.ConnectionInfo, sessionName);
+                }
+            }
+        }
+
+        private static void DropSession(ConnectionInfo connectionInfo, string sessionName)
+        {
+            try
+            {
+                using var sqlConnection = ConnectionService.OpenSqlConnection(connectionInfo);
+                var xeStore = new XEStore(new SqlStoreConnection(sqlConnection));
+                xeStore.Sessions.Refresh();
+                if (xeStore.Sessions.Contains(sessionName))
+                {
+                    try
+                    {
+                        xeStore.Sessions[sessionName].Stop();
+                    }
+                    catch
+                    { }
+                    xeStore.Sessions[sessionName].Drop();
+                }
+            }
+            catch
+            { }
+        }
+
+        /// <summary>
+        /// Counts events per marker text and event name, across all viewers.
+        /// </summary>
+        private sealed class MarkerListener : IProfilerSessionListener
+        {
+            private readonly ConcurrentQueue<ProfilerEvent> events = new ConcurrentQueue<ProfilerEvent>();
+
+            public void EventsAvailable(string sessionId, List<ProfilerEvent> newEvents)
+            {
+                foreach (var e in newEvents)
+                {
+                    events.Enqueue(e);
+                }
+            }
+
+            public void SessionStopped(string viewerId, SessionId sessionId, string errorMessage) { }
+
+            public int Count(string marker, string eventName) =>
+                events.Count(e => e.Name == eventName
+                    && e.Values.TryGetValue("batch_text", out var text)
+                    && text != null
+                    && text.Contains(marker));
         }
 
         private async Task<string> StartStandardSession(ProfilerService profilerService, string ownerUri)
