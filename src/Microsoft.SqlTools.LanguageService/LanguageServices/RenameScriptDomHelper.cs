@@ -96,8 +96,10 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
         /// object named <paramref name="objectName"/> appears, by walking the file's ScriptDom AST.
         /// Matches both identifiers and the level-name arguments of the extended-property procedures.
         /// Reads the file content from disk — the same source the DacFx model is built from.
+        /// With <paramref name="renameStringLiteralAliases"/>, for a column rename, also matches a
+        /// string-literal column alias with the name over an expression that uses it.
         /// </summary>
-        public static IEnumerable<Location> FindNameLocationsInFile(string filePath, string objectName)
+        public static IEnumerable<Location> FindNameLocationsInFile(string filePath, string objectName, bool renameStringLiteralAliases = false)
         {
             // Read directly from disk to stay consistent with the DacFx model, which is built from
             // the saved project files. The workspace buffer cache is not used here because it can
@@ -111,7 +113,7 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
                 return Array.Empty<Location>();
 
             string fileUri = new Uri(filePath).AbsoluteUri;
-            var visitor = new RenameLocationVisitor(objectName, fileUri);
+            var visitor = new RenameLocationVisitor(objectName, fileUri, renameStringLiteralAliases);
             fragment.Accept(visitor);
             return visitor.Locations;
         }
@@ -307,13 +309,15 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
         {
             private readonly string objectName;
             private readonly string fileUri;
+            private readonly bool renameStringLiteralAliases;
 
             public List<Location> Locations { get; } = new();
 
-            public RenameLocationVisitor(string objectName, string fileUri)
+            public RenameLocationVisitor(string objectName, string fileUri, bool renameStringLiteralAliases)
             {
                 this.objectName = objectName;
                 this.fileUri = fileUri;
+                this.renameStringLiteralAliases = renameStringLiteralAliases;
             }
 
             public override void Visit(Identifier node)
@@ -356,7 +360,10 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
                 // rewrite changes the expression, and a view column the rename follows to its readers
                 // must keep the name they read. An alias of an expression that doesn't use the name
                 // (1 AS 'description') is a label of its own and stays, as do other string literals.
-                if (node.ColumnName?.ValueExpression is StringLiteral literal &&
+                // Only a column rename follows output columns, so for a table or other object every
+                // literal alias stays: SELECT Customers.Name AS 'Customers' keeps its result label.
+                if (this.renameStringLiteralAliases &&
+                    node.ColumnName?.ValueExpression is StringLiteral literal &&
                     string.Equals(literal.Value, this.objectName, StringComparison.OrdinalIgnoreCase) &&
                     node.Expression != null && UsesIdentifier(node.Expression, this.objectName))
                 {

@@ -612,6 +612,13 @@ namespace Microsoft.SqlTools.SqlCore.IntelliSense
         }
 
         /// <summary>
+        /// Whether <paramref name="qualifiedName"/> names a column (e.g. "dbo.Table.Column") rather
+        /// than a top-level object.
+        /// </summary>
+        public bool IsColumnName(string qualifiedName) =>
+            !string.IsNullOrEmpty(qualifiedName) && FindObject(qualifiedName) == null && FindColumns(qualifiedName).Any();
+
+        /// <summary>
         /// Returns the source file that defines <paramref name="qualifiedName"/>, resolving both
         /// top-level objects and columns. A column resolves to its own source file, or, if DacFx
         /// reports none, to the parent table's file. Returns <c>null</c> when unresolved.

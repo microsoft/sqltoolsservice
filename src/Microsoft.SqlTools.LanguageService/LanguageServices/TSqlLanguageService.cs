@@ -2281,10 +2281,13 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
             if (!isAmbiguousColumnOut && provider.FilesUseAnotherSameNamedObject(qualifiedName, candidateFiles))
                 isAmbiguousColumnOut = true;
 
+            // A column rename follows view columns that pass the column on, so the string-literal
+            // aliases naming those columns change with it. A table or other object rename leaves them.
+            bool renamesColumn = provider.IsColumnName(qualifiedName);
             var results = new List<Location>();
             foreach (string filePath in candidateFiles)
             {
-                try { results.AddRange(RenameScriptDomHelper.FindNameLocationsInFile(filePath, tokenText)); }
+                try { results.AddRange(RenameScriptDomHelper.FindNameLocationsInFile(filePath, tokenText, renamesColumn)); }
                 catch (Exception ex) { Logger.Verbose($"FindProjectSymbolLocations: error scanning '{filePath}': {ex.Message}"); }
             }
 

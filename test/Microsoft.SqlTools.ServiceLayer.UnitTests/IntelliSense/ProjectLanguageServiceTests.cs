@@ -2851,6 +2851,36 @@ END
             Assert.That(result.RefactorLogContent, Is.Null.Or.Empty);
         }
 
+        [Test]
+        public async Task HandleRenameRequest_Table_LeavesStringLiteralResultLabels()
+        {
+            // A table rename doesn't follow output columns, so result labels that merely mention the
+            // table, through a qualifier or a scalar subquery, keep their names.
+            const string labelsScript =
+                "CREATE PROCEDURE dbo.CustomerLabels\n" +
+                "AS\n" +
+                "BEGIN\n" +
+                "    SELECT Customers.CustomerName AS 'Customers' FROM dbo.Customers;\n" +
+                "    SELECT (SELECT COUNT(*) FROM dbo.Customers) AS 'Customers';\n" +
+                "END";
+            AddProjectFiles(("StoredProcedures/CustomerLabels.sql", labelsScript));
+
+            // Cursor on "Customers" in Customers.sql line 0: "CREATE TABLE dbo.Customers ("
+            SqlSymbolRenameResponse result = await Rename("Tables/Customers.sql", 0, 17, "Clients");
+
+            Assert.That(result, Is.Not.Null);
+            Assert.That(result.Message, Is.Null, $"Rename should not be refused. Got: {result.Message}");
+            string key = result.Changes.Keys.Single(f => f.EndsWith("/CustomerLabels.sql", StringComparison.OrdinalIgnoreCase));
+            string[] lines = labelsScript.Split('\n');
+            foreach (var edit in result.Changes[key].OrderByDescending(e => e.Range.Start.Line).ThenByDescending(e => e.Range.Start.Character))
+            {
+                string line = lines[edit.Range.Start.Line];
+                lines[edit.Range.Start.Line] = line.Substring(0, edit.Range.Start.Character) + edit.NewText + line.Substring(edit.Range.End.Character);
+            }
+            Assert.That(lines[3], Is.EqualTo("    SELECT Clients.CustomerName AS 'Customers' FROM dbo.Clients;"));
+            Assert.That(lines[4], Is.EqualTo("    SELECT (SELECT COUNT(*) FROM dbo.Clients) AS 'Customers';"));
+        }
+
         /// <summary>Runs Rename Symbol at a position and returns the response.</summary>
         private async Task<SqlSymbolRenameResponse> Rename(string file, int line, int character, string newName)
         {
@@ -3485,7 +3515,7 @@ END
                 "CREATE VIEW dbo.w AS SELECT N'description' = description, N'description' AS note FROM dbo.a;";
             string path = WriteTempSql(sql);
 
-            var locations = RenameScriptDomHelper.FindNameLocationsInFile(path, "description").ToList();
+            var locations = RenameScriptDomHelper.FindNameLocationsInFile(path, "description", renameStringLiteralAliases: true).ToList();
 
             Assert.That(locations.Select(l => MatchedText(sql, l)), Is.All.EqualTo("description"));
             Assert.That(locations.Select(l => (l.Range.Start.Line, l.Range.Start.Character)),
@@ -3501,7 +3531,7 @@ END
             string sql = $"CREATE PROCEDURE dbo.p AS SELECT {selectItem} FROM dbo.Customers AS c;";
             string path = WriteTempSql(sql);
 
-            var locations = RenameScriptDomHelper.FindNameLocationsInFile(path, "Customers").ToList();
+            var locations = RenameScriptDomHelper.FindNameLocationsInFile(path, "Customers", renameStringLiteralAliases: true).ToList();
 
             Assert.That(locations.Select(l => MatchedText(sql, l)), Is.EqualTo(new[] { "Customers" }));
             Assert.That(locations.Single().Range.Start.Character, Is.EqualTo(sql.IndexOf("dbo.Customers", StringComparison.Ordinal) + 4),
@@ -3517,7 +3547,7 @@ END
             string sql = $"CREATE VIEW dbo.v AS SELECT {selectItem} FROM dbo.a AS t;";
             string path = WriteTempSql(sql);
 
-            var locations = RenameScriptDomHelper.FindNameLocationsInFile(path, "description").ToList();
+            var locations = RenameScriptDomHelper.FindNameLocationsInFile(path, "description", renameStringLiteralAliases: true).ToList();
 
             Assert.That(locations.Select(l => MatchedText(sql, l)), Is.EqualTo(new[] { "description", "description" }));
             Assert.That(locations.Select(l => l.Range.Start.Character), Is.EquivalentTo(AllIndexesOf(sql, "description")));
