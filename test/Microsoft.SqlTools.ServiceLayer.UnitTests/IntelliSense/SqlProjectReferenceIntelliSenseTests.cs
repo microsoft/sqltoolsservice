@@ -312,6 +312,7 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.IntelliSense
             project.SqlObjectScripts.Add(new SqlObjectScript("getA.sql"), "CREATE PROCEDURE [dbo].[getA] AS SELECT [description] FROM [dbo].[a];");
             project.SqlObjectScripts.Add(new SqlObjectScript("copyOtherBToA.sql"),
                 "CREATE PROCEDURE [dbo].[copyOtherBToA] AS INSERT [dbo].[a] ([id], [description]) SELECT [id], [description] FROM [OtherDb].[dbo].[b];");
+            project.SqlObjectScripts.Add(new SqlObjectScript("readOtherB.sql"), "CREATE PROCEDURE [dbo].[readOtherB] AS SELECT b.[description] FROM [OtherDb].[dbo].[b] AS b;");
             project.DatabaseReferences.Add(new DacpacReference(RelativeTo(projectPath, dacpacPath), suppressMissingDependencies: false, "OtherDb"));
 
             using TSqlModel model = TSqlModelBuilder.LoadModel(SqlProject.OpenProject(projectPath));
@@ -322,6 +323,10 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.IntelliSense
             Assert.That(provider.FilesUseAnotherSameNamedObject("dbo.a.description", Files("a.sql", "getA.sql")), Is.False);
             Assert.That(provider.FilesUseAnotherSameNamedObject("dbo.a.description", Files("a.sql", "getA.sql", "copyOtherBToA.sql")), Is.True,
                 "copyOtherBToA also reads [OtherDb].dbo.b.description");
+            Assert.That(provider.FileUsesColumnNamed("description", Path.Combine(projectDir, "readOtherB.sql")), Is.True,
+                "readOtherB reads [OtherDb].dbo.b.description");
+            Assert.That(provider.FileUsesColumnNamed("description", Path.Combine(projectDir, "getA.sql")), Is.True);
+            Assert.That(provider.FileUsesColumnNamed("id", Path.Combine(projectDir, "getA.sql")), Is.False);
         }
 
         private string CreateProject(string name)

@@ -2775,8 +2775,9 @@ END
                 $"sales.Customers.CustomerId must not be renamed. Keys: {string.Join(", ", files)}");
         }
 
-        [Test]
-        public async Task HandleRenameRequest_Column_RenamesAStringLiteralAliasThatPassesItOn()
+        [TestCase("ClientId", "    SELECT [ClientId] AS 'ClientId' FROM dbo.Customers;", TestName = "Literal alias renamed with the column")]
+        [TestCase("Client'Id", "    SELECT [Client'Id] AS 'Client''Id' FROM dbo.Customers;", TestName = "Literal alias renamed with an apostrophe doubled")]
+        public async Task HandleRenameRequest_Column_RenamesAStringLiteralAliasThatPassesItOn(string newName, string expectedViewLine)
         {
             // The view names its output column with a string literal. The rename follows the view's
             // CustomerId column to the procedure that reads it, so the literal must change too, or the
@@ -2784,27 +2785,15 @@ END
             const string viewScript =
                 "CREATE VIEW dbo.CustomerIds\n" +
                 "AS\n" +
-                "    SELECT CustomerId AS 'CustomerId' FROM dbo.Customers;";
+                "    SELECT [CustomerId] AS 'CustomerId' FROM dbo.Customers;";
             const string readerScript =
                 "CREATE PROCEDURE dbo.ListCustomerIds\n" +
                 "AS\n" +
                 "    SELECT CustomerId FROM dbo.CustomerIds;";
             AddProjectFiles(("Views/CustomerIds.sql", viewScript), ("StoredProcedures/ListCustomerIds.sql", readerScript));
 
-            SqlSymbolRenameResponse result = null;
-            var ctx = new Mock<RequestContext<SqlSymbolRenameResponse>>();
-            ctx.Setup(rc => rc.SendResult(It.IsAny<SqlSymbolRenameResponse>()))
-               .Returns<SqlSymbolRenameResponse>(r => { result = r; return Task.FromResult(0); });
-
             // Cursor on "CustomerId" in Customers.sql line 1: "    CustomerId INT PRIMARY KEY,"
-            await _langService.HandleSqlRenameRequest(
-                new SqlSymbolRenameParams
-                {
-                    TextDocument = new TextDocumentIdentifier { Uri = GetFileUri("Tables/Customers.sql") },
-                    Position = new Position { Line = 1, Character = 6 },
-                    NewName = "ClientId"
-                },
-                ctx.Object);
+            SqlSymbolRenameResponse result = await Rename("Tables/Customers.sql", 1, 6, newName);
 
             Assert.That(result, Is.Not.Null);
             Assert.That(result.Message, Is.Null, $"Rename should not be refused. Got: {result.Message}");
@@ -2818,7 +2807,65 @@ END
                 string line = viewLines[edit.Range.Start.Line];
                 viewLines[edit.Range.Start.Line] = line.Substring(0, edit.Range.Start.Character) + edit.NewText + line.Substring(edit.Range.End.Character);
             }
-            Assert.That(viewLines[2], Is.EqualTo("    SELECT ClientId AS 'ClientId' FROM dbo.Customers;"));
+            Assert.That(viewLines[2], Is.EqualTo(expectedViewLine));
+        }
+
+        [Test]
+        public async Task HandleRenameRequest_ColumnUsedAsAnXmlMethodReceiver_RenamesOnlyThatTablesColumn()
+        {
+            // Payload qualifies a method call, but it is a column: dbo.Docs.Payload, not dbo.DocArchive.Payload.
+            AddProjectFiles(
+                ("Tables/Docs.sql", "CREATE TABLE dbo.Docs\n(\n    DocId INT NOT NULL PRIMARY KEY,\n    Payload XML NULL\n);"),
+                ("Tables/DocArchive.sql", "CREATE TABLE dbo.DocArchive\n(\n    DocId INT NOT NULL PRIMARY KEY,\n    Payload XML NULL\n);"),
+                ("StoredProcedures/ReadPayload.sql", "CREATE PROCEDURE dbo.ReadPayload\nAS\n    SELECT Payload.value('(/x)[1]', 'int') FROM dbo.Docs;"));
+
+            // Cursor on "Payload" in "    SELECT Payload.value(".
+            SqlSymbolRenameResponse result = await Rename("StoredProcedures/ReadPayload.sql", 2, 13, "Body");
+
+            Assert.That(result, Is.Not.Null);
+            var files = result.Changes?.Keys.ToList() ?? new List<string>();
+            Assert.That(files.Any(f => f.EndsWith("/DocArchive.sql", StringComparison.OrdinalIgnoreCase)), Is.False,
+                $"dbo.DocArchive.Payload must not be renamed. Message: {result.Message}. Keys: {string.Join(", ", files)}");
+            Assert.That(result.Message, Is.Null, $"Rename should not be refused. Got: {result.Message}");
+            Assert.That(files.Any(f => f.EndsWith("/Docs.sql", StringComparison.OrdinalIgnoreCase)), Is.True,
+                $"dbo.Docs.Payload is renamed. Keys: {string.Join(", ", files)}");
+            Assert.That(result.RefactorLogContent, Does.Contain("[dbo].[Docs].[Payload]"));
+        }
+
+        [Test]
+        public async Task HandleRenameRequest_ColumnOfAnotherDatabasesTable_DoesNotRenameALocalTableWithItsName()
+        {
+            // b is an alias of another database's table, so b.Status is that table's column. The local
+            // table dbo.Status only shares the name.
+            AddProjectFiles(
+                ("Tables/Status.sql", "CREATE TABLE [dbo].[Status]\n(\n    [Id] INT NOT NULL PRIMARY KEY\n);"),
+                ("StoredProcedures/ReadOtherStatus.sql", "CREATE PROCEDURE dbo.ReadOtherStatus\nAS\n    SELECT b.Status FROM [OtherDb].dbo.b AS b;"));
+
+            // Cursor on "Status" in "    SELECT b.Status".
+            SqlSymbolRenameResponse result = await Rename("StoredProcedures/ReadOtherStatus.sql", 2, 15, "State");
+
+            Assert.That(result, Is.Not.Null);
+            var files = result.Changes?.Keys.ToList() ?? new List<string>();
+            Assert.That(files, Is.Empty, $"Nothing local should be renamed. Message: {result.Message}. Keys: {string.Join(", ", files)}");
+            Assert.That(result.RefactorLogContent, Is.Null.Or.Empty);
+        }
+
+        /// <summary>Runs Rename Symbol at a position and returns the response.</summary>
+        private async Task<SqlSymbolRenameResponse> Rename(string file, int line, int character, string newName)
+        {
+            SqlSymbolRenameResponse result = null;
+            var ctx = new Mock<RequestContext<SqlSymbolRenameResponse>>();
+            ctx.Setup(rc => rc.SendResult(It.IsAny<SqlSymbolRenameResponse>()))
+               .Returns<SqlSymbolRenameResponse>(r => { result = r; return Task.FromResult(0); });
+            await _langService.HandleSqlRenameRequest(
+                new SqlSymbolRenameParams
+                {
+                    TextDocument = new TextDocumentIdentifier { Uri = GetFileUri(file) },
+                    Position = new Position { Line = line, Character = character },
+                    NewName = newName
+                },
+                ctx.Object);
+            return result;
         }
 
         [TestCase("Tables/Shipments.sql", 3, 7, TestName = "Cursor on the OrderStatus column")]
@@ -3443,6 +3490,19 @@ END
             Assert.That(locations.Select(l => (l.Range.Start.Line, l.Range.Start.Character)),
                 Is.EquivalentTo(new[] { (0, 28), (0, 44), (2, 30), (2, 45) }),
                 "The column and the alias in each view, not the literal value aliased as note");
+        }
+
+        [Test]
+        public void FindNameLocationsInFile_LeavesAStringLiteralAliasOfAnotherExpression()
+        {
+            // 1 AS 'Customers' labels a constant; it doesn't refer to the table, so renaming the table leaves it.
+            const string sql = "CREATE PROCEDURE dbo.p AS SELECT 1 AS 'Customers' FROM dbo.Customers;";
+            string path = WriteTempSql(sql);
+
+            var locations = RenameScriptDomHelper.FindNameLocationsInFile(path, "Customers").ToList();
+
+            Assert.That(locations.Select(l => (l.Range.Start.Line, l.Range.Start.Character)), Is.EquivalentTo(new[] { (0, 59) }),
+                "Only the table name");
         }
 
         [TestCase(0, 9, false, TestName = "IsCursorOnQualifier: the column in t.sales")]

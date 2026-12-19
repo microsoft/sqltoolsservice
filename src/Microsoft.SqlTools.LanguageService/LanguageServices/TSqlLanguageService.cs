@@ -2187,6 +2187,7 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
             if (!RenameScriptDomHelper.TryResolveCursorName(scriptFile.Contents, line0, col0, out string tokenText, out string qualifiedName)
                 || string.IsNullOrWhiteSpace(tokenText))
                 return Array.Empty<Location>();
+            bool cursorNameIsQualified = qualifiedName != null;
 
             // Normalize schema-qualified names: strip leading db-prefix segments until
             // the model recognises the name (handles 3-part names like MyDb.dbo.Customers → dbo.Customers).
@@ -2209,7 +2210,9 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
             // MetadataDisplayInfoProvider is not available (FindCompletions would return nothing).
             if (qualifiedName == null)
             {
-                string objectName = provider.FindQualifiedNameByLastPart(tokenText);
+                // A name read after a qualifier that didn't resolve, such as b.Status with b an alias
+                // of [OtherDb].dbo.b, belongs to that qualifier, not to whichever object has its name.
+                string objectName = cursorNameIsQualified ? null : provider.FindQualifiedNameByLastPart(tokenText);
                 // A column and a table (or other object) can share a name, such as an Orders.Status
                 // column whose foreign key references the table dbo.Status. The token alone can't
                 // say which one is meant, and the object lookup would win even with the cursor on the
@@ -2220,14 +2223,15 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
                 qualifiedName = objectName ?? tokenText;
             }
 
-            // A name that is still unqualified is a column (e.g. "description"), unless it qualifies
-            // another name, as the schema does in sales.t, even when a column has its name, as in
-            // CREATE TABLE sales.t (sales INT). Same-named columns in other tables would all match
-            // it, so pin it to the one column this file defines or references (e.g.
+            // A name that is still unqualified is a column (e.g. "description"), unless it is an
+            // object that qualifies another name, as the schema does in sales.t, even when a column
+            // has its name, as in CREATE TABLE sales.t (sales INT). A column can qualify a name too,
+            // as in [Location].Lat or payload.value(...). Same-named columns in other tables would
+            // all match it, so pin it to the one column this file defines or references (e.g.
             // "dbo.a.description"). If the file doesn't single one out, keep the old behavior for
             // Find All References and let rename refuse.
             if (qualifiedName.IndexOf('.') < 0 &&
-                !RenameScriptDomHelper.IsCursorOnQualifier(scriptFile.Contents, line0, col0))
+                !(RenameScriptDomHelper.IsCursorOnQualifier(scriptFile.Contents, line0, col0) && provider.FindObject(qualifiedName) != null))
             {
                 string columnName = provider.ResolveUnqualifiedColumnName(
                     qualifiedName, scriptFile.FilePath, out bool isAmbiguousColumn);
@@ -2329,6 +2333,10 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
 
             await requestContext.SendResult(locations ?? Array.Empty<Location>());
         }
+
+        private static bool IsBetweenApostrophes(string lineText, int startChar, int endChar) =>
+            lineText != null && startChar > 0 && endChar < lineText.Length &&
+            lineText[startChar - 1] == '\'' && lineText[endChar] == '\'';
 
         /// <summary>
         /// Determines why a rename cannot proceed and returns a user-facing error message,
@@ -2475,6 +2483,11 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
                         loc.Range.Start.Character,
                         loc.Range.End.Character,
                         renameParams.NewName);
+                    // A name inside a string literal (an extended-property level name, or a column
+                    // alias such as AS 'description') keeps its quotes, and an apostrophe in the new
+                    // name is doubled inside them.
+                    if (IsBetweenApostrophes(lineText, loc.Range.Start.Character, loc.Range.End.Character))
+                        newText = renameParams.NewName.Replace("'", "''");
                 }
                 catch (Exception ex)
                 {

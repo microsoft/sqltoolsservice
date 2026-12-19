@@ -350,11 +350,17 @@ namespace Microsoft.SqlTools.LanguageService.LanguageServices
 
             public override void Visit(SelectScalarExpression node)
             {
-                // A string-literal column alias (description AS 'description', or
-                // 'description' = description) names the output column as an identifier alias does,
-                // so it is renamed the same way. Other string literals are values and stay.
+                // A string-literal alias that passes a column on under its own name (description AS
+                // 'description', or 'description' = t.description) names the output column the column
+                // rename follows, so it is renamed with it, as an identifier alias would be. An alias of
+                // any other expression (1 AS 'description') is a label of its own and stays, as do
+                // other string literals.
                 if (node.ColumnName?.ValueExpression is StringLiteral literal &&
-                    string.Equals(literal.Value, this.objectName, StringComparison.OrdinalIgnoreCase))
+                    string.Equals(literal.Value, this.objectName, StringComparison.OrdinalIgnoreCase) &&
+                    node.Expression is ColumnReferenceExpression column &&
+                    column.MultiPartIdentifier?.Identifiers?.Count > 0 &&
+                    string.Equals(column.MultiPartIdentifier.Identifiers[column.MultiPartIdentifier.Identifiers.Count - 1].Value,
+                        this.objectName, StringComparison.OrdinalIgnoreCase))
                 {
                     AddLiteralInnerSpan(literal);
                 }

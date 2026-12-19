@@ -788,9 +788,10 @@ namespace Microsoft.SqlTools.SqlCore.IntelliSense
 
             // Another database's objects, such as [OtherDb].dbo.b.description, are never the renamed
             // object. The database name counts too: rename would rewrite it as well.
-            foreach (IEnumerable<string> otherDatabaseName in GetOtherDatabaseNamesUsedByFiles(filePaths))
+            foreach (ObjectIdentifier otherDatabaseName in GetOtherDatabaseNamesUsedByFiles(filePaths))
             {
-                if (otherDatabaseName.Any(part => string.Equals(part, name, StringComparison.OrdinalIgnoreCase)))
+                if (otherDatabaseName.ExternalParts.Concat(otherDatabaseName.Parts ?? (IEnumerable<string>)Array.Empty<string>())
+                        .Any(part => string.Equals(part, name, StringComparison.OrdinalIgnoreCase)))
                     return true;
             }
 
@@ -799,17 +800,22 @@ namespace Microsoft.SqlTools.SqlCore.IntelliSense
 
         /// <summary>
         /// Whether <paramref name="filePath"/> defines or references a column named
-        /// <paramref name="columnName"/>, of any table, view or function, in any scope.
+        /// <paramref name="columnName"/>, of any table, view or function, in any scope, including
+        /// another database's column that the file names, such as <c>[OtherDb].dbo.b.Status</c>.
         /// </summary>
         public bool FileUsesColumnNamed(string columnName, string filePath)
         {
             if (string.IsNullOrEmpty(columnName) || string.IsNullOrEmpty(filePath))
                 return false;
 
-            return GetObjectsUsedByFiles(new[] { filePath }).Any(used =>
-                used.ObjectType == ModelSchema.Column &&
-                used.Name?.Parts != null && used.Name.Parts.Count >= 2 &&
-                string.Equals(used.Name.Parts[used.Name.Parts.Count - 1], columnName, StringComparison.OrdinalIgnoreCase));
+            bool IsColumnNamed(IList<string>? parts) =>
+                parts != null && parts.Count >= 2 &&
+                string.Equals(parts[parts.Count - 1], columnName, StringComparison.OrdinalIgnoreCase);
+
+            string[] files = { filePath };
+            return GetObjectsUsedByFiles(files).Any(used => used.ObjectType == ModelSchema.Column && IsColumnNamed(used.Name?.Parts)) ||
+                // Another database's schema.table.column; its objects aren't resolved, so only the name says so.
+                GetOtherDatabaseNamesUsedByFiles(files).Any(other => other.Parts?.Count >= 3 && IsColumnNamed(other.Parts));
         }
 
         /// <summary>
@@ -820,13 +826,14 @@ namespace Microsoft.SqlTools.SqlCore.IntelliSense
             GetObjectsDefinedInFiles(filePaths).SelectMany(GetObjectAndWhatItUses);
 
         /// <summary>
-        /// The names, database name included, of the other-database objects that the user-defined
-        /// objects of <paramref name="filePaths"/> and their children reference, such as
-        /// <c>[OtherDb].[dbo].[b].[description]</c>. DacFx records these references by name and
+        /// The names of the other-database objects that the user-defined objects of
+        /// <paramref name="filePaths"/> and their children reference, such as
+        /// <c>[OtherDb].[dbo].[b].[description]</c> (the database is in
+        /// <see cref="ObjectIdentifier.ExternalParts"/>). DacFx records these references by name and
         /// doesn't resolve them to model objects, so <see cref="TSqlObject.GetReferenced(DacExternalQueryScopes)"/>
         /// doesn't return them.
         /// </summary>
-        private IEnumerable<IEnumerable<string>> GetOtherDatabaseNamesUsedByFiles(IEnumerable<string> filePaths)
+        private IEnumerable<ObjectIdentifier> GetOtherDatabaseNamesUsedByFiles(IEnumerable<string> filePaths)
         {
             foreach (TSqlObject obj in GetObjectsDefinedInFiles(filePaths))
             {
@@ -836,7 +843,7 @@ namespace Microsoft.SqlTools.SqlCore.IntelliSense
                     {
                         ObjectIdentifier? referenced = reference.ObjectName;
                         if (referenced?.ExternalParts != null && referenced.ExternalParts.Count > 0)
-                            yield return referenced.ExternalParts.Concat(referenced.Parts ?? (IEnumerable<string>)Array.Empty<string>());
+                            yield return referenced;
                     }
                 }
             }
