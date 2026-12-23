@@ -304,6 +304,74 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.QueryExecution
             }
         }
 
+        /// <summary>
+        /// Closing a SqlDataReader reads all remaining rows, unless the command was cancelled first.
+        /// </summary>
+        /// <param name="noticedBeforeCancelStarts">
+        /// True: the batch notices the cancellation before its own token registration has run.
+        /// False: the registration has run, but the provider is slow to cancel.
+        /// </param>
+        [TestCase(true)]
+        [TestCase(false)]
+        public void BatchCancelsCommandBeforeClosingReader(bool noticedBeforeCancelStarts)
+        {
+            using var cts = new CancellationTokenSource();
+            using var readerClosed = new ManualResetEventSlim(false);
+            Task cancelTask = Task.CompletedTask;
+            bool commandCancelled = false;
+            bool? cancelledBeforeClose = null;
+
+            var reader = new Mock<DbDataReader>();
+            reader.SetupGet(r => r.HasRows).Returns(false);
+            reader.SetupGet(r => r.FieldCount).Returns(() =>
+            {
+                cancelTask = Task.Run(cts.Cancel);
+                if (noticedBeforeCancelStarts)
+                {
+                    SpinWait.SpinUntil(() => cts.IsCancellationRequested, TimeSpan.FromSeconds(5));
+                }
+                else
+                {
+                    cancelTask.Wait(TimeSpan.FromSeconds(5));
+                }
+                return 0;
+            });
+            reader.Setup(r => r.NextResultAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
+            reader.Protected().Setup("Dispose", ItExpr.IsAny<bool>()).Callback(() =>
+            {
+                cancelledBeforeClose ??= Volatile.Read(ref commandCancelled);
+                readerClosed.Set();
+            });
+
+            var command = new Mock<DbCommand>();
+            command.Setup(c => c.Cancel()).Callback(() => Volatile.Write(ref commandCancelled, true));
+            command.Protected().Setup<Task<DbDataReader>>("ExecuteDbDataReaderAsync",
+                ItExpr.IsAny<CommandBehavior>(), ItExpr.IsAny<CancellationToken>())
+                .Callback((CommandBehavior _, CancellationToken commandToken) =>
+                {
+                    if (noticedBeforeCancelStarts)
+                    {
+                        // The last registration runs first, so this holds up the one of the batch
+                        cts.Token.Register(() => readerClosed.Wait(TimeSpan.FromSeconds(5)));
+                    }
+                    else
+                    {
+                        commandToken.Register(() => Thread.Sleep(200));
+                    }
+                })
+                .ReturnsAsync(reader.Object);
+
+            var connection = new Mock<DbConnection>();
+            connection.SetupGet(c => c.State).Returns(ConnectionState.Open);
+            connection.Protected().Setup<DbCommand>("CreateDbCommand").Returns(command.Object);
+            var batch = new Batch(Constants.StandardQuery, Common.SubsectionDocument, Common.Ordinal, MemoryFileSystem.GetFileStreamFactory());
+
+            Assert.CatchAsync<OperationCanceledException>(() => batch.Execute(connection.Object, cts.Token));
+            Assert.That(cancelTask.Wait(TimeSpan.FromSeconds(10)), Is.True);
+            Assert.That(cancelledBeforeClose, Is.True, "The server must be told to stop before the reader is closed.");
+            Assert.That(batch.HasError, Is.False);
+        }
+
         [Test]
         public void ResultSetReadCancelledBeforeReadingDoesNotThrowNullReference()
         {
