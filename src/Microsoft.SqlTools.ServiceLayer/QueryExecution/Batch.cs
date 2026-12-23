@@ -480,39 +480,51 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
                     // Execute the command to get back a reader
                     using (DbDataReader reader = await dbCommand.ExecuteReaderAsync(commandToken))
                     {
-                        do
+                        try
                         {
-                            // Verify that the cancellation token hasn't been canceled
-                            cancellationToken.ThrowIfCancellationRequested();
-
-                            // Skip this result set if there aren't any rows (i.e. UPDATE/DELETE/etc queries)
-                            if (!reader.HasRows && reader.FieldCount == 0)
+                            do
                             {
-                                continue;
-                            }
+                                // Verify that the cancellation token hasn't been canceled
+                                cancellationToken.ThrowIfCancellationRequested();
 
-                            // This resultset has results (i.e. SELECT/etc queries)
-                            ResultSet resultSet = new ResultSet(resultSets.Count, Id, outputFileFactory);
-                            resultSet.ResultAvailable += ResultSetAvailable;
-                            resultSet.ResultUpdated += ResultSetUpdated;
-                            resultSet.ResultCompletion += ResultSetCompletion;
+                                // Skip this result set if there aren't any rows (i.e. UPDATE/DELETE/etc queries)
+                                if (!reader.HasRows && reader.FieldCount == 0)
+                                {
+                                    continue;
+                                }
 
-                            // Add the result set to the results of the query
-                            lock (resultSets)
+                                // This resultset has results (i.e. SELECT/etc queries)
+                                ResultSet resultSet = new ResultSet(resultSets.Count, Id, outputFileFactory);
+                                resultSet.ResultAvailable += ResultSetAvailable;
+                                resultSet.ResultUpdated += ResultSetUpdated;
+                                resultSet.ResultCompletion += ResultSetCompletion;
+
+                                // Add the result set to the results of the query
+                                lock (resultSets)
+                                {
+                                    resultSets.Add(resultSet);
+                                }
+
+                                // Read until we hit the end of the result set
+                                await resultSet.ReadResultToEnd(reader, cancellationToken);
+
+                            } while (await reader.NextResultAsync(commandToken));
+
+                            // If there were no messages, for whatever reason (NO COUNT set, messages
+                            // were emitted, records returned), output a "successful" message
+                            if (!messagesSent)
                             {
-                                resultSets.Add(resultSet);
+                                await SendMessage(SR.QueryServiceCompletedSuccessfully, false);
                             }
-
-                            // Read until we hit the end of the result set
-                            await resultSet.ReadResultToEnd(reader, cancellationToken);
-
-                        } while (await reader.NextResultAsync(commandToken));
-
-                        // If there were no messages, for whatever reason (NO COUNT set, messages
-                        // were emitted, records returned), output a "successful" message
-                        if (!messagesSent)
+                        }
+                        catch (Exception) when (cancellationToken.IsCancellationRequested)
                         {
-                            await SendMessage(SR.QueryServiceCompletedSuccessfully, false);
+                            // Closing a reader reads all remaining rows, unless the server was told to stop.
+                            // The token is marked before that, so wait here until the server has been told,
+                            // or tell it now if the registration has not started yet.
+                            await cancellationRegistration.DisposeAsync();
+                            await (commandCts.IsCancellationRequested ? commandCancellation : CancelCommandAsync());
+                            throw;
                         }
                     }
 
