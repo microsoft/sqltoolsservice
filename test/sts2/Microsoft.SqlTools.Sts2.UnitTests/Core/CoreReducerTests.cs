@@ -153,6 +153,8 @@ namespace Microsoft.SqlTools.Sts2.UnitTests.Core
             Assert.True(capabilities.GetProperty("pageRowsHonored").GetBoolean());
             Assert.True(capabilities.GetProperty("pageBytesHonored").GetBoolean());
             Assert.True(capabilities.GetProperty("queryTimeoutHonored").GetBoolean());
+            Assert.True(capabilities.GetProperty("entraDefaultAuth").GetBoolean());
+            Assert.True(capabilities.GetProperty("entraServicePrincipalAuth").GetBoolean());
             Assert.True(capabilities.GetProperty("maxCellBytesHonored").GetBoolean());
         }
 
