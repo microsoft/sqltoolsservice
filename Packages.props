@@ -55,7 +55,7 @@
     <PackageReference Update="MessagePack" Version="2.5.303" />
     <PackageReference Update="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="4.14.0" />
     <PackageReference Update="Microsoft.CodeAnalysis.PublicApiAnalyzers" Version="4.14.0" />
-    <PackageReference Update="YamlDotNet" Version="18.0.0" />
+    <PackageReference Update="YamlDotNet" Version="18.1.2" />
     <PackageReference Update="Microsoft.Data.Sqlite" Version="10.0.9" />
     <!-- Security override (CVE-2025-6965 / GHSA-2m69-gcr7-jv3q): Microsoft.Data.Sqlite
          10.0.9 pins the vulnerable SQLitePCLRaw.lib.e_sqlite3 2.1.11 native library. Pin the
