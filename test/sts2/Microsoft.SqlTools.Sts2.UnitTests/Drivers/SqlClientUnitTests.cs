@@ -7,6 +7,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Azure.Identity;
 using Microsoft.Data.SqlClient;
 using Microsoft.Data.SqlTypes;
 using Microsoft.SqlTools.Sts2.Abstractions;
@@ -444,6 +445,54 @@ namespace Microsoft.SqlTools.Sts2.UnitTests.Drivers
             Assert.True(disposed);
             Assert.Equal("Sts2.ConnectionFailed.Network", ex.Code);
             Assert.Null(ex.InnerException);
+        }
+
+        [Theory]
+        [InlineData(null, "")]
+        [InlineData("identity-client-id", "identity-client-id")]
+        public void EntraDefaultUsesNativeAuthenticationWithoutPooling(string? user, string expectedUser)
+        {
+            (string connectionString, string? token) = SqlClientConnectionString.Build(
+                Request(new SecretMaterial { Kind = "entraDefault", User = user }));
+
+            var builder = new SqlConnectionStringBuilder(connectionString);
+            Assert.Equal(SqlAuthenticationMethod.ActiveDirectoryDefault, builder.Authentication);
+            Assert.Equal(expectedUser, builder.UserID);
+            Assert.False(builder.Pooling);
+            Assert.Null(token);
+            using var accepted = new SqlConnection(connectionString);
+        }
+
+        [Fact]
+        public void EntraServicePrincipalUsesNativeAuthentication()
+        {
+            (string connectionString, string? token) = SqlClientConnectionString.Build(
+                Request(new SecretMaterial { Kind = "entraServicePrincipal", User = "app-id", Secret = "s;e'cret" }));
+
+            var builder = new SqlConnectionStringBuilder(connectionString);
+            Assert.Equal(SqlAuthenticationMethod.ActiveDirectoryServicePrincipal, builder.Authentication);
+            Assert.Equal("app-id", builder.UserID);
+            Assert.Equal("s;e'cret", builder.Password);
+            Assert.Null(token);
+            using var accepted = new SqlConnection(connectionString);
+        }
+
+        [Fact]
+        public async Task EntraSignInFailureIsAnAuthErrorWithoutProviderDetails()
+        {
+            var driver = new SqlClientDriver(
+                static (_, _) => Task.FromException(
+                    new InvalidOperationException("tenant-canary", new CredentialUnavailableException("tenant-canary"))),
+                static (_, _) => Task.FromException<ServerInfo>(new InvalidOperationException("not reached")),
+                static connection => connection.DisposeAsync());
+
+            DbDriverException ex = await Assert.ThrowsAsync<DbDriverException>(() =>
+                driver.OpenAsync(
+                    Request(new SecretMaterial { Kind = "entraDefault" }),
+                    CancellationToken.None).AsTask());
+
+            Assert.Equal("Sts2.ConnectionFailed.Auth", ex.Code);
+            Assert.DoesNotContain("tenant-canary", ex.ToString());
         }
 
         [Fact]

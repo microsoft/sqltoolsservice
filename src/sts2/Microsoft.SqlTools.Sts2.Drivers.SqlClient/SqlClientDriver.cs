@@ -6,6 +6,7 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using Azure.Identity;
 using Microsoft.Data.SqlClient;
 using Microsoft.SqlTools.Sts2.Abstractions;
 using Microsoft.SqlTools.Sts2.Contracts;
@@ -66,6 +67,16 @@ namespace Microsoft.SqlTools.Sts2.Drivers.SqlClient
                 await openConnectionAsync(connection, cancellationToken).ConfigureAwait(false);
                 ServerInfo server = await readServerInfoAsync(connection, cancellationToken).ConfigureAwait(false);
                 return new SqlClientSession(connection, server);
+            }
+            catch (Exception ex) when (ex.InnerException is AuthenticationFailedException)
+            {
+                // SqlClient reports a failed Entra sign-in as a SqlException without a server
+                // error number. Its message can name the tenant and application, so it stays
+                // behind the driver port.
+                await DisposeFailedConnectionAsync(connection).ConfigureAwait(false);
+                throw new DbDriverException(
+                    Sts2ErrorCodes.ConnectionFailedAuth,
+                    "Microsoft Entra authentication failed.");
             }
             catch (SqlException ex)
             {

@@ -189,6 +189,12 @@ namespace Microsoft.SqlTools.Sts2.UnitTests.Runtime
         [InlineData("""{"kind":"accessToken","token":"jwt","metadata":"extra"}""")]
         [InlineData("""{"kind":"sqlLogin","password":"","token":"jwt"}""")]
         [InlineData("""{"kind":"integrated","accessToken":"jwt"}""")]
+        [InlineData("""{"kind":"entraDefault","password":"pw"}""")]
+        [InlineData("""{"kind":"entraDefault","token":"jwt"}""")]
+        [InlineData("""{"kind":"entraServicePrincipal","user":"app","password":"pw","token":"jwt"}""")]
+        [InlineData("""{"kind":"entraServicePrincipal","user":"app"}""")]
+        [InlineData("""{"kind":"entraServicePrincipal","user":"app","password":""}""")]
+        [InlineData("""{"kind":"entraServicePrincipal","password":"pw"}""")]
         public async Task MixedAuthenticationCredentialsReturnInvalidRequest(string auth)
         {
             OutboundRpcMessage error = await RequestAsync(
@@ -220,6 +226,36 @@ namespace Microsoft.SqlTools.Sts2.UnitTests.Runtime
                 error.Body!.Value.GetProperty("data").GetProperty("code").GetString());
             Assert.Null(fakeDriver.LastOpenRequest);
             Assert.Equal(0, secrets.Count);
+        }
+
+        [Fact]
+        public async Task ServicePrincipalSecretReachesDriverAndNeverTheJournal()
+        {
+            string auth = $$"""{"kind":"entraServicePrincipal","user":"app-id","password":{{JsonSerializer.Serialize(SecretCanaries.Password)}}}""";
+            OutboundRpcMessage open = await RequestAsync(
+                "v2/connection.open",
+                OpenPayloadWithAuth("open-service-principal", auth));
+
+            Assert.Equal("rpc.out.result", open.Kind);
+            Assert.Equal("entraServicePrincipal", fakeDriver.LastOpenRequest!.Auth.Kind);
+            Assert.Equal("app-id", fakeDriver.LastOpenRequest.Auth.User);
+            Assert.Equal(SecretCanaries.Password, fakeDriver.LastOpenRequest.Auth.Secret);
+            Assert.Equal(0, secrets.Count);
+
+            await coordinator.DisposeAsync();
+            Assert.Empty(SecretCanaries.ScanDirectory(directory));
+        }
+
+        [Fact]
+        public async Task EntraDefaultNeedsNoCredential()
+        {
+            OutboundRpcMessage open = await RequestAsync(
+                "v2/connection.open",
+                OpenPayloadWithAuth("open-entra-default", """{"kind":"entraDefault"}"""));
+
+            Assert.Equal("rpc.out.result", open.Kind);
+            Assert.Equal("entraDefault", fakeDriver.LastOpenRequest!.Auth.Kind);
+            Assert.Null(fakeDriver.LastOpenRequest.Auth.Secret);
         }
 
         [Fact]

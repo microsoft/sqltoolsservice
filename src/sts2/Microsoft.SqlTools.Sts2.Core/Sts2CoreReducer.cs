@@ -128,6 +128,10 @@ namespace Microsoft.SqlTools.Sts2.Core
                     // D-0020: exact native geometry/geography cells become
                     // complete AsBinaryZM WKB only for opted-in queries.
                     ["spatialWkbV1"] = true,
+                    // connection.open accepts auth.kind entraDefault and
+                    // entraServicePrincipal: the driver signs in to Entra itself.
+                    ["entraDefaultAuth"] = true,
+                    ["entraServicePrincipalAuth"] = true,
                 },
                 ["drivers"] = driverArray,
                 ["limits"] = new JsonObject

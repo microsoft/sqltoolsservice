@@ -50,6 +50,21 @@ namespace Microsoft.SqlTools.Sts2.Drivers.SqlClient
                 case "integrated":
                     builder.IntegratedSecurity = true;
                     break;
+                case "entraDefault":
+                    // The machine's identity can change (for example with `az login`), and a
+                    // pooled connection would keep the earlier one.
+                    builder.Pooling = false;
+                    builder.Authentication = SqlAuthenticationMethod.ActiveDirectoryDefault;
+                    if (!string.IsNullOrEmpty(request.Auth.User))
+                    {
+                        builder.UserID = request.Auth.User; // user-assigned managed identity
+                    }
+                    break;
+                case "entraServicePrincipal":
+                    builder.Authentication = SqlAuthenticationMethod.ActiveDirectoryServicePrincipal;
+                    builder.UserID = request.Auth.User ?? string.Empty;
+                    builder.Password = request.Auth.Secret ?? string.Empty;
+                    break;
                 default:
                     throw new DbDriverException(Sts2ErrorCodes.InvalidRequest, "Unsupported auth kind: " + request.Auth.Kind);
             }

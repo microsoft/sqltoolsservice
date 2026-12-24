@@ -75,13 +75,13 @@ namespace Microsoft.SqlTools.Sts2.Abstractions
     /// <summary>Resolved credential material (SPEC §10.1: passed only to the effect runner).</summary>
     public sealed record SecretMaterial
     {
-        /// <summary><c>sqlLogin</c>, <c>accessToken</c>, or <c>integrated</c>.</summary>
+        /// <summary><c>sqlLogin</c>, <c>accessToken</c>, <c>integrated</c>, <c>entraDefault</c>, or <c>entraServicePrincipal</c>.</summary>
         public required string Kind { get; init; }
 
-        /// <summary>User name for sqlLogin, display user otherwise.</summary>
+        /// <summary>User name for sqlLogin, application ID for entraServicePrincipal, optional managed identity client ID for entraDefault, display user otherwise.</summary>
         public string? User { get; init; }
 
-        /// <summary>Password or token; null for integrated auth. Never logged or journaled.</summary>
+        /// <summary>Password, client secret, or token; null for integrated and entraDefault auth. Never logged or journaled.</summary>
         public string? Secret { get; init; }
 
         /// <summary>Returns a diagnostic representation with credential material redacted.</summary>

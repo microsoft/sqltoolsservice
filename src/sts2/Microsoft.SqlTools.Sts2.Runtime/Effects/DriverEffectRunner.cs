@@ -1360,6 +1360,24 @@ namespace Microsoft.SqlTools.Sts2.Runtime.Effects
                     }
                     return null;
 
+                case "entraDefault":
+                    if (hasPassword || hasToken || hasAccessTokenAlias)
+                    {
+                        throw InvalidAuthRequest("Microsoft Entra default authentication cannot include credentials.");
+                    }
+                    return null;
+
+                case "entraServicePrincipal":
+                    if (hasToken || hasAccessTokenAlias)
+                    {
+                        throw InvalidAuthRequest("Service principal authentication cannot include access-token credentials.");
+                    }
+                    if (string.IsNullOrEmpty(GetString(auth, "user")) || string.IsNullOrEmpty(password))
+                    {
+                        throw InvalidAuthRequest("Service principal authentication requires auth.user and auth.password.");
+                    }
+                    return password;
+
                 default:
                     throw InvalidAuthRequest("Unsupported auth kind: " + kind);
             }
