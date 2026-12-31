@@ -264,8 +264,15 @@ namespace Microsoft.SqlTools.ServiceLayer.Profiler
                                     if (emptyReadsInARow >= 2)
                                     {
                                         // Two consecutive empty reads after completion - buffer is fully drained
-                                        SendStoppedSessionInfoToListeners(session.XEventSession.Id, session.Error?.Message);
-                                        RemoveSession(session.XEventSession.Id, out ProfilerSession tempSession);
+                                        ProfilerSession tempSession;
+
+                                        // StartMonitoringSession can change this session's viewer list, so notify
+                                        // the viewers and remove the session under the lock that guards the list
+                                        lock (this.sessionsLock)
+                                        {
+                                            SendStoppedSessionInfoToListeners(session.XEventSession.Id, session.Error?.Message);
+                                            RemoveSession(session.XEventSession.Id, out tempSession);
+                                        }
                                         tempSession?.Dispose();
                                         return;
                                     }

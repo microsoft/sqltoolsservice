@@ -97,6 +97,62 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Profiler
         }
 
         /// <summary>
+        /// A session can end while one of its viewers moves to another session. Every viewer of the ended
+        /// session is still told once, and the session is removed.
+        /// </summary>
+        [Test]
+        public void Viewer_moving_while_its_session_ends_does_not_interrupt_the_cleanup()
+        {
+            const string otherViewerId = "other_profiler_uri";
+            var endedFetcher = new TestLiveEventFetcher(
+                new[] { NewEvent("ended_session_event", 0) },
+                delayBetweenEvents: TimeSpan.FromMilliseconds(200));
+            var newFetcher = new TestLiveEventFetcher(
+                new[] { NewEvent("new_session_event", 1) },
+                delayBetweenEvents: TimeSpan.FromMilliseconds(50),
+                keepStreamOpen: true);
+            var endedSession = new LiveStreamXEventSession(() => endedFetcher, new SessionId("ended_session"));
+            var newSession = new LiveStreamXEventSession(() => newFetcher, new SessionId("new_session"));
+
+            var monitor = new ProfilerSessionMonitor();
+            Task move = null;
+            var listener = new CountingListener
+            {
+                // Start the move from another thread while the ended session's viewers are being told.
+                // The move may finish now or wait for the cleanup, so don't wait for it for long.
+                OnFirstStop = () =>
+                {
+                    move = Task.Run(() => monitor.StartMonitoringSession(ViewerId, newSession));
+                    move.Wait(TimeSpan.FromMilliseconds(500));
+                }
+            };
+            monitor.AddSessionListener(listener);
+
+            monitor.StartMonitoringSession(ViewerId, endedSession);
+            monitor.StartMonitoringSession(otherViewerId, endedSession);
+
+            try
+            {
+                Assert.That(
+                    SpinWait.SpinUntil(() => listener.StoppedViewers.Length >= 2, TimeSpan.FromSeconds(5)),
+                    Is.True,
+                    "both viewers should be told that the session ended");
+                Assert.That(move.Wait(TimeSpan.FromSeconds(5)), Is.True, "the move should finish");
+                Assert.That(listener.StoppedViewers, Is.EqualTo(new[] { ViewerId, otherViewerId }));
+                Assert.That(monitor.StopMonitoringSession(otherViewerId, out _), Is.False, "the ended session should be removed");
+                Assert.That(
+                    SpinWait.SpinUntil(() => listener.Names(ViewerId).Contains("new_session_event"), TimeSpan.FromSeconds(5)),
+                    Is.True,
+                    "the moved viewer should get the new session's event");
+            }
+            finally
+            {
+                endedSession.Stop();
+                newSession.Stop();
+            }
+        }
+
+        /// <summary>
         /// An event that arrives while the processing loop is finishing must not wait for the next event.
         /// The fetcher sends one event at a time and waits for the viewer to get it before sending the next,
         /// so a stranded event stops the whole run.
@@ -194,6 +250,11 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Profiler
         private sealed class CountingListener : IProfilerSessionListener
         {
             private readonly ConcurrentDictionary<string, ConcurrentQueue<ProfilerEvent>> events = new();
+            private readonly ConcurrentQueue<string> stoppedViewers = new();
+
+            public Action OnFirstStop { get; init; }
+
+            public string[] StoppedViewers => stoppedViewers.ToArray();
 
             public void EventsAvailable(string sessionId, List<ProfilerEvent> newEvents)
             {
@@ -204,7 +265,14 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Profiler
                 }
             }
 
-            public void SessionStopped(string viewerId, SessionId sessionId, string errorMessage) { }
+            public void SessionStopped(string viewerId, SessionId sessionId, string errorMessage)
+            {
+                stoppedViewers.Enqueue(viewerId);
+                if (stoppedViewers.Count == 1)
+                {
+                    OnFirstStop?.Invoke();
+                }
+            }
 
             public int Count(string viewerId) => events.TryGetValue(viewerId, out var q) ? q.Count : 0;
 
