@@ -82,5 +82,49 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.FileBrowser
             node1.AddChildNode(node2);
             Assert.NotNull(node1.Children);
         }
+
+        [Test]
+        public void ExpandSelectedNode_CaseSensitiveOnLinux_MatchesExactCase()
+        {
+            FileBrowserOperation operation = new FileBrowserOperation(null, "", null);
+            operation.PathSeparator = '/';
+            FileTreeNode upperCaseNode = new FileTreeNode { Name = "Data", FullPath = "/Data", IsFile = true };
+            FileTreeNode lowerCaseNode = new FileTreeNode { Name = "data", FullPath = "/data", IsFile = true };
+            operation.FileTree.RootNode.AddChildNode(upperCaseNode);
+            operation.FileTree.RootNode.AddChildNode(lowerCaseNode);
+
+            operation.ExpandSelectedNode("data");
+
+            Assert.AreSame(lowerCaseNode, operation.FileTree.SelectedNode);
+            Assert.IsFalse(upperCaseNode.IsExpanded);
+            Assert.IsTrue(lowerCaseNode.IsExpanded);
+        }
+
+        [Test]
+        public void ExpandSelectedNode_CaseSensitiveOnLinux_DoesNotMatchDifferentCase()
+        {
+            FileBrowserOperation operation = new FileBrowserOperation(null, "", null);
+            operation.PathSeparator = '/';
+            FileTreeNode upperCaseNode = new FileTreeNode { Name = "Data", FullPath = "/Data", IsFile = true };
+            operation.FileTree.RootNode.AddChildNode(upperCaseNode);
+
+            Assert.Throws<FileBrowserException>(() => operation.ExpandSelectedNode("data"));
+            Assert.Null(operation.FileTree.SelectedNode);
+            Assert.IsFalse(upperCaseNode.IsExpanded);
+        }
+
+        [Test]
+        public void ExpandSelectedNode_CaseInsensitiveOnWindows_MatchesDifferentCase()
+        {
+            FileBrowserOperation operation = new FileBrowserOperation(null, "", null);
+            operation.PathSeparator = '\\';
+            FileTreeNode upperCaseNode = new FileTreeNode { Name = "Data", FullPath = "C:\\Data", IsFile = true };
+            operation.FileTree.RootNode.AddChildNode(upperCaseNode);
+
+            operation.ExpandSelectedNode("data");
+
+            Assert.AreSame(upperCaseNode, operation.FileTree.SelectedNode);
+            Assert.IsTrue(upperCaseNode.IsExpanded);
+        }
     }
 }
