@@ -8,10 +8,8 @@
 using System;
 using System.Diagnostics;
 using System.Globalization;
-using System.Linq;
 using Microsoft.SqlServer.Management.SqlParser.Parser;
 using Microsoft.SqlServer.Management.SqlParser.SqlCodeDom;
-using Microsoft.SqlTools.Extensibility;
 
 namespace Microsoft.SqlTools.LanguageService.Formatter
 {
@@ -27,13 +25,10 @@ namespace Microsoft.SqlTools.LanguageService.Formatter
     /// </summary>
     internal partial class FormatterVisitor : SqlCodeObjectVisitor
     {
-        private readonly IMultiServiceProvider serviceProvider;
-
-        public FormatterVisitor(FormatContext context, IMultiServiceProvider serviceProvider)
+        public FormatterVisitor(FormatContext context)
             : base()
         {
             Context = context;
-            this.serviceProvider = serviceProvider;
         }
 
         private void Format<T>(T codeObject) where T : SqlCodeObject
@@ -47,7 +42,7 @@ namespace Microsoft.SqlTools.LanguageService.Formatter
             Type astType = typeof(T);
             ASTNodeFormatter formatter;
 
-            var formatterFactory = serviceProvider.GetServices<ASTNodeFormatterFactory>().FirstOrDefault(f => astType.Equals(f.SupportedNodeType));
+            ASTNodeFormatterFactory formatterFactory = ASTNodeFormatterFactories.FindFactory(astType);
             if (formatterFactory != null)
             {
                 formatter = formatterFactory.Create(this, codeObject);

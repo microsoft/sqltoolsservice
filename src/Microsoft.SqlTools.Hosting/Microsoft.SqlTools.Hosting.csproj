@@ -25,7 +25,6 @@
 	<ItemGroup>
 		<PackageReference Include="Microsoft.Extensions.DependencyModel" />
 		<PackageReference Include="Newtonsoft.Json" />
-		<PackageReference Include="System.Composition" />
 		<PackageReference Include="System.Runtime.Caching" />
 		<PackageReference Include="System.Runtime.Loader" />
 		<PackageReference Include="System.Text.Encodings.Web" />
@@ -33,7 +32,6 @@
 	</ItemGroup>
 	<ItemGroup Condition="'$(TargetFramework)' == '$(SsmsDotNetVersion)'">
 		<PackageReference Update="Microsoft.Extensions.DependencyModel" VersionOverride="$(SsmsSystemNugetVersion)" />
-		<PackageReference Update="System.Text.Json" VersionOverride="$(SsmsSystemNugetVersion)" />
 	</ItemGroup>
 	<ItemGroup Condition="'$(TargetFramework)' != '$(SsmsDotNetVersion)'">
 		<InternalsVisibleTo Include="Microsoft.SqlTools.ServiceLayer.UnitTests" />

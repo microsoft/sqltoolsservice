@@ -10,15 +10,10 @@ using System;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.SqlTools.Credentials;
 using Microsoft.SqlTools.Extensibility;
 using Microsoft.SqlTools.Hosting;
 using Microsoft.SqlTools.Hosting.Protocol;
-using Microsoft.SqlTools.ServiceLayer.Admin;
-using Microsoft.SqlTools.ServiceLayer.Agent;
 using Microsoft.SqlTools.ServiceLayer.AzureBlob;
-using Microsoft.SqlTools.ServiceLayer.AzureFunctions;
-using Microsoft.SqlTools.ServiceLayer.Cms;
 using Microsoft.SqlTools.ServiceLayer.Connection;
 using Microsoft.SqlTools.ServiceLayer.DacFx;
 using Microsoft.SqlTools.ServiceLayer.SqlPackage;
@@ -28,26 +23,23 @@ using Microsoft.SqlTools.ServiceLayer.ExecutionPlan;
 using Microsoft.SqlTools.ServiceLayer.FlatFile;
 using Microsoft.SqlTools.ServiceLayer.FileBrowser;
 using Microsoft.SqlTools.ServiceLayer.Hosting;
-using Microsoft.SqlTools.ServiceLayer.LanguageExtensibility;
 using Microsoft.SqlTools.ServiceLayer.Metadata;
-using Microsoft.SqlTools.ServiceLayer.ModelManagement;
-using Microsoft.SqlTools.ServiceLayer.NotebookConvert;
+using Microsoft.SqlTools.ServiceLayer.ObjectExplorer;
 using Microsoft.SqlTools.ServiceLayer.ObjectManagement;
 using Microsoft.SqlTools.ServiceLayer.Profiler;
 using Microsoft.SqlTools.ServiceLayer.QueryExecution;
-using Microsoft.SqlTools.ServiceLayer.QueryStore;
 using Microsoft.SqlTools.ServiceLayer.SchemaCompare;
 using Microsoft.SqlTools.ServiceLayer.SchemaDesigner;
 using Microsoft.SqlTools.ServiceLayer.Scripting;
-using Microsoft.SqlTools.ServiceLayer.ServerConfigurations;
-using Microsoft.SqlTools.ServiceLayer.SqlAssessment;
 using Microsoft.SqlTools.ServiceLayer.SqlContext;
 using Microsoft.SqlTools.ServiceLayer.SqlProjects;
 using Microsoft.SqlTools.ServiceLayer.TableDesigner;
+using Microsoft.SqlTools.ServiceLayer.TaskServices;
 using Microsoft.SqlTools.ServiceLayer.Utility;
 using Microsoft.SqlTools.LanguageService.Formatter;
 using Microsoft.SqlTools.LanguageService.LanguageServices;
 using Microsoft.SqlTools.LanguageService.Workspace;
+using Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel;
 
 namespace Microsoft.SqlTools.ServiceLayer
 {
@@ -84,21 +76,11 @@ namespace Microsoft.SqlTools.ServiceLayer
 
         private static void InitializeRequestHandlersAndServices(ServiceHost serviceHost, SqlToolsContext sqlToolsContext, ServiceLayerCommandOptions? commandOptions)
         {
-            // Load extension provider, which currently finds all exports in current DLL. Can be changed to find based
-            // on directory or assembly list quite easily in the future
-            ExtensionServiceProvider serviceProvider = ExtensionServiceProvider.CreateDefaultServiceProvider(new string[] {
-                "microsofsqltoolscredentials.dll",
-                "microsoft.sqltools.hosting.dll",
-                "microsoftsqltoolsservicelayer.dll",
-                "microsoft.sqltools.sqlcore.dll",
-                "microsoft.sqltools.languageservice.dll"
-            });
+            RegisteredServiceProvider serviceProvider = CreateServiceProvider();
             serviceProvider.RegisterSingleService(sqlToolsContext);
             serviceProvider.RegisterSingleService(serviceHost);
 
-            // Initialize and register singleton services so they're accessible for any MEF service. In the future, these
-            // could be updated to be IComposableServices, which would avoid the requirement to define a singleton instance
-            // and instead have MEF handle discovery & loading
+            // Initialize and register singleton services so they're accessible for any hosted service
             WorkspaceService<SqlToolsSettings>.Instance.InitializeService(serviceHost);
             // Wire the workspace lifecycle callbacks here since the LanguageService project cannot
             // reference the concrete ServiceHost (inverted control).
@@ -112,9 +94,6 @@ namespace Microsoft.SqlTools.ServiceLayer
             TSqlLanguageService.Instance.InitializeService(serviceHost, sqlToolsContext, ConnectionService.Instance, SqlProjectsService.Instance, WorkspaceService<SqlToolsSettings>.Instance);
             serviceProvider.RegisterSingleService(TSqlLanguageService.Instance);
 
-            CredentialService.Instance.InitializeService(serviceHost);
-            serviceProvider.RegisterSingleService(CredentialService.Instance);
-
             QueryExecutionService.Instance.InitializeService(serviceHost);
             serviceProvider.RegisterSingleService(QueryExecutionService.Instance);
 
@@ -126,12 +105,6 @@ namespace Microsoft.SqlTools.ServiceLayer
 
             ScriptingService.Instance.InitializeService(serviceHost);
             serviceProvider.RegisterSingleService(ScriptingService.Instance);
-
-            AdminService.Instance.InitializeService(serviceHost);
-            serviceProvider.RegisterSingleService(AdminService.Instance);
-
-            AgentService.Instance.InitializeService(serviceHost);
-            serviceProvider.RegisterSingleService(AgentService.Instance);
 
             DisasterRecoveryService.Instance.InitializeService(serviceHost);
             serviceProvider.RegisterSingleService(DisasterRecoveryService.Instance);
@@ -148,29 +121,8 @@ namespace Microsoft.SqlTools.ServiceLayer
             SqlPackageService.Instance.InitializeService(serviceHost);
             serviceProvider.RegisterSingleService(SqlPackageService.Instance);
 
-            CmsService.Instance.InitializeService(serviceHost);
-            serviceProvider.RegisterSingleService(CmsService.Instance);
-
             SchemaCompare.SchemaCompareService.Instance.InitializeService(serviceHost);
             serviceProvider.RegisterSingleService(SchemaCompareService.Instance);
-
-            AzureFunctions.AzureFunctionsService.Instance.InitializeService(serviceHost);
-            serviceProvider.RegisterSingleService(AzureFunctionsService.Instance);
-
-            ServerConfigService.Instance.InitializeService(serviceHost);
-            serviceProvider.RegisterSingleService(ServerConfigService.Instance);
-
-            ExternalLanguageService.Instance.InitializeService(serviceHost);
-            serviceProvider.RegisterSingleService(ExternalLanguageService.Instance);
-
-            ModelManagementService.Instance.InitializeService(serviceHost);
-            serviceProvider.RegisterSingleService(ModelManagementService.Instance);
-
-            SqlAssessmentService.Instance.InitializeService(serviceHost);
-            serviceProvider.RegisterSingleService(SqlAssessmentService.Instance);
-
-            NotebookConvertService.Instance.InitializeService(serviceHost);
-            serviceProvider.RegisterSingleService(NotebookConvertService.Instance);
 
             TableDesignerService.Instance.InitializeService(serviceHost);
             serviceProvider.RegisterSingleService(TableDesignerService.Instance);
@@ -206,13 +158,29 @@ namespace Microsoft.SqlTools.ServiceLayer
             SqlProjectsService.Instance.InitializeService(serviceHost);
             serviceProvider.RegisterSingleService(SqlProjectsService.Instance);
 
-            QueryStoreService.Instance.InitializeService(serviceHost);
-            serviceProvider.RegisterSingleService(QueryStoreService.Instance);
-
             SchemaDesignerService.Instance.InitializeService(serviceHost);
             serviceProvider.RegisterSingleService(SchemaDesignerService.Instance);
 
             serviceHost.InitializeRequestHandlers();
+        }
+
+        /// <summary>
+        /// Internal to support testing. Creates a service provider with the hosted services and the services that
+        /// Object Explorer looks up. A new <see cref="IHostedService"/> must be added to the list here to be loaded.
+        /// </summary>
+        internal static RegisteredServiceProvider CreateServiceProvider()
+        {
+            IHostedService[] hostedServices =
+            [
+                new ObjectExplorerService(),
+                new SerializationService(),
+                new TaskService(),
+                new TSqlFormatterService()
+            ];
+
+            return new RegisteredServiceProvider()
+                .Register<IHostedService>(() => hostedServices)
+                .RegisterObjectExplorerServices();
         }
 
         /// <summary>

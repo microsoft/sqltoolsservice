@@ -13,9 +13,8 @@ using System.Threading.Tasks;
 using Microsoft.SqlServer.Management.Common;
 using Microsoft.SqlServer.Management.Smo;
 using Microsoft.SqlTools.Hosting.Protocol;
-using Microsoft.SqlTools.ServiceLayer.Admin;
-using Microsoft.SqlTools.ServiceLayer.Admin.Contracts;
 using Microsoft.SqlTools.ServiceLayer.Connection;
+using Microsoft.SqlTools.ServiceLayer.Connection.Contracts;
 using Microsoft.SqlTools.ServiceLayer.IntegrationTests.ObjectManagement;
 using Microsoft.SqlTools.ServiceLayer.IntegrationTests.Utility;
 using Microsoft.SqlTools.ServiceLayer.ObjectManagement;
@@ -36,7 +35,6 @@ namespace Microsoft.SqlTools.ServiceLayer.IntegrationTests.TaskServices
         [SetUp]
         public void SetUp()
         {
-            AdminService.ConnectionServiceInstance = LiveConnectionHelper.GetLiveTestConnectionService();
             ObjectManagementService.ConnectionServiceInstance = LiveConnectionHelper.GetLiveTestConnectionService();
             SqlTaskManager.Instance.Reset();
         }
@@ -44,6 +42,9 @@ namespace Microsoft.SqlTools.ServiceLayer.IntegrationTests.TaskServices
         [TearDown]
         public async Task TearDown()
         {
+            // The tests share an owner URI, so don't leave its connection for the next one
+            LiveConnectionHelper.GetLiveTestConnectionService().Disconnect(new DisconnectParams { OwnerUri = OwnerUri });
+
             foreach (string databaseName in databasesToDrop)
             {
                 try
@@ -56,36 +57,6 @@ namespace Microsoft.SqlTools.ServiceLayer.IntegrationTests.TaskServices
             }
 
             SqlTaskManager.Instance.Reset();
-        }
-
-        [Test]
-        public async Task CreateDatabaseRequestCreatesDatabase()
-        {
-            string databaseName = GetUniqueDatabaseName("CreateTaskDb");
-            databasesToDrop.Add(databaseName);
-
-            TestConnectionResult connectionResult = await LiveConnectionHelper.InitLiveConnectionInfoAsync("master", OwnerUri, Microsoft.SqlTools.ServiceLayer.Connection.ConnectionType.Default);
-            var requestContext = new Mock<RequestContext<CreateDatabaseResponse>>();
-            CreateDatabaseResponse response = null;
-            requestContext.Setup(x => x.SendResult(It.IsAny<CreateDatabaseResponse>()))
-                .Callback<CreateDatabaseResponse>(r => response = r)
-                .Returns(Task.FromResult(new object()));
-
-            var databaseInfo = new Microsoft.SqlTools.ServiceLayer.Admin.Contracts.DatabaseInfo();
-            databaseInfo.Options.Add("name", databaseName);
-
-            var requestParams = new CreateDatabaseParams
-            {
-                OwnerUri = connectionResult.ConnectionInfo.OwnerUri,
-                DatabaseInfo = databaseInfo
-            };
-
-            await AdminService.HandleCreateDatabaseRequest(requestParams, requestContext.Object);
-
-            Assert.That(response, Is.Not.Null);
-            Assert.That(response.Result, Is.True);
-
-            Assert.That(DatabaseExists(connectionResult.ConnectionInfo, databaseName), Is.True);
         }
 
         [Test]

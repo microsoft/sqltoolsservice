@@ -38,7 +38,6 @@ namespace Microsoft.SqlTools.Hosting
     /// 
     /// Extending classes should implement per below code example
     /// <code>
-    /// [Export(typeof(IHostedService)]
     /// MyService : HostedService&lt;MyService&gt;
     /// {
     ///     public override void InitializeService(IProtocolEndpoint serviceHost)

@@ -16,9 +16,6 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.ResourceProvider.Azure
     /// <summary>
     /// A fake server discovery class
     /// </summary>
-    [Exportable(ServerTypes.SqlServer, Categories.Azure
-        , typeof(IServerDiscoveryProvider),
-        "Microsoft.SqlTools.ServiceLayer.UnitTests.ResourceProvider.Azure.FakeAzureServerDiscoveryProvider", 1)]
     public class FakeAzureServerDiscoveryProvider : ExportableBase, IServerDiscoveryProvider, ISecureService
     {
         public FakeAzureServerDiscoveryProvider()

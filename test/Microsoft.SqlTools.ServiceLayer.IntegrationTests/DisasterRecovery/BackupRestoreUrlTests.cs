@@ -46,7 +46,7 @@ namespace Microsoft.SqlTools.ServiceLayer.IntegrationTests.DisasterRecovery
             using (SqlTestDb testDb = SqlTestDb.CreateNew(TestServerType.OnPrem, false, databaseName))
             {
                 var liveConnection = LiveConnectionHelper.InitLiveConnectionInfo(databaseName);
-                using (DatabaseTaskHelper helper = AdminService.CreateDatabaseTaskHelper(liveConnection.ConnectionInfo, databaseExists: true))
+                using (DatabaseTaskHelper helper = DatabaseTaskHelper.Create(liveConnection.ConnectionInfo, databaseExists: true))
                 using (SqlConnection sqlConn = ConnectionService.OpenSqlConnection(liveConnection.ConnectionInfo))
                 {
                     ServerConnection serverConn = new ServerConnection(sqlConn);

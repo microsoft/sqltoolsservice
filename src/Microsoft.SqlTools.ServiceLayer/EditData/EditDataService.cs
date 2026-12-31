@@ -7,7 +7,6 @@
 
 using System;
 using System.Collections.Concurrent;
-using System.Data.Common;
 using System.Threading.Tasks;
 using Microsoft.SqlTools.Hosting.Protocol;
 using Microsoft.SqlTools.Hosting.Protocol.Contracts;
@@ -164,6 +163,8 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData
                 throw new Exception(SR.EditDataSessionNotFound);
             }
 
+            editSession.Close();
+
             // Everything was successful, return success
             await requestContext.SendResult(new EditDisposeResult());
         }
@@ -174,6 +175,12 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData
             try
             {
                 Validate.IsNotNullOrWhitespaceString(nameof(cancelParams.OwnerUri), cancelParams.OwnerUri);
+
+                // Cancel any in-flight commit on the active edit session
+                if (ActiveSessions.TryGetValue(cancelParams.OwnerUri, out EditSession editSession))
+                {
+                    editSession.CancelCommit();
+                }
 
                 // Cancel the underlying query in QueryExecutionService.
                 // We do not require an active EditSession because the session may still
@@ -286,10 +293,9 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData
                 // Get the editSession
                 EditSession editSession = GetActiveSessionOrThrow(commitParams.OwnerUri);
 
-                // Get a connection for doing the committing
-                DbConnection conn = await connectionService.GetOrOpenConnection(commitParams.OwnerUri,
-                    ConnectionType.Edit);
-                editSession.CommitEdits(conn, successHandler, failureHandler);
+                editSession.StartCommit(
+                    (token, commit) => connectionService.WithEditConnectionAsync(commitParams.OwnerUri, token, commit),
+                    successHandler, failureHandler);
             }
             catch (Exception e)
             {
@@ -334,9 +340,9 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData
         private async Task<EditSession.EditSessionQueryExecutionState> SessionInitializeQueryRunner(string ownerUri,
             IEventSender eventSender, string query)
         {
-            // Open a task completion source, effectively creating a synchronous block
+            // Open a task completion source with async continuations to prevent inline re-entrancy hangs
             TaskCompletionSource<EditSession.EditSessionQueryExecutionState> taskCompletion =
-                new TaskCompletionSource<EditSession.EditSessionQueryExecutionState>();
+                new TaskCompletionSource<EditSession.EditSessionQueryExecutionState>(TaskCreationOptions.RunContinuationsAsynchronously);
 
             // Setup callback for successful query creation
             // NOTE: We do not want to set the task completion source, since we will continue executing the query after
@@ -345,21 +351,21 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData
             // Setup callback for failed query creation
             Func<string, Task> queryCreateFailureCallback = m =>
             {
-                taskCompletion.SetResult(new EditSession.EditSessionQueryExecutionState(null, m));
+                taskCompletion.TrySetResult(new EditSession.EditSessionQueryExecutionState(null, m));
                 return Task.FromResult(0);
             };
 
             // Setup callback for successful query execution
             Query.QueryAsyncEventHandler queryCompleteSuccessCallback = q =>
             {
-                taskCompletion.SetResult(new EditSession.EditSessionQueryExecutionState(q));
+                taskCompletion.TrySetResult(new EditSession.EditSessionQueryExecutionState(q));
                 return Task.FromResult(0);
             };
 
             // Setup callback for failed query execution
             Query.QueryAsyncErrorEventHandler queryCompleteFailureCallback = (q, e) =>
             {
-                taskCompletion.SetResult(new EditSession.EditSessionQueryExecutionState(null));
+                taskCompletion.TrySetResult(new EditSession.EditSessionQueryExecutionState(null, e?.Message));
                 return Task.FromResult(0);
             };
 
@@ -370,9 +376,16 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData
                 GetFullColumnSchema = true,
                 OwnerUri = ownerUri
             };
-            await queryExecutionService.InterServiceExecuteQuery(executeParams, null, eventSender,
-                queryCreateSuccessCallback, queryCreateFailureCallback,
-                queryCompleteSuccessCallback, queryCompleteFailureCallback);
+            try
+            {
+                await queryExecutionService.InterServiceExecuteQuery(executeParams, null, eventSender,
+                    queryCreateSuccessCallback, queryCreateFailureCallback,
+                    queryCompleteSuccessCallback, queryCompleteFailureCallback);
+            }
+            catch (Exception ex)
+            {
+                taskCompletion.TrySetResult(new EditSession.EditSessionQueryExecutionState(null, ex.Message));
+            }
 
             // Wait for the completion source to complete, this will wait until the query has
             // completed and sent all its events.

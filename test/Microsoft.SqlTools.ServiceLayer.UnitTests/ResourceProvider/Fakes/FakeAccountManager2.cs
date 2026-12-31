@@ -11,8 +11,6 @@ using Microsoft.SqlTools.ResourceProvider.Core.Extensibility;
 
 namespace Microsoft.SqlTools.ServiceLayer.UnitTests.ResourceProvider.Fakes
 {
-    [Exportable("SqlServer", "Network",
-        typeof(IAccountManager), "Microsoft.SqlTools.ServiceLayer.UnitTests.ResourceProvider.Fakes.FakeAccountManager2", 2)]
     public class FakeAccountManager2 : IAccountManager
     {
         public FakeAccountManager2(IExportableMetadata metadata)

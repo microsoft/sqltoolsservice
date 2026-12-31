@@ -21,11 +21,6 @@ namespace Microsoft.SqlTools.ResourceProvider.Core
     /// A discovery provider capable of finding Sql Azure databases for a specific Azure user account.
     /// </summary>
 
-    [Exportable(
-        ServerTypes.SqlServer,
-        Categories.Azure,
-        typeof(IDatabaseDiscoveryProvider),
-        "Microsoft.SqlServer.ConnectionServices.Azure.AzureDatabaseDiscoveryProvider")]
     public class AzureDatabaseDiscoveryProvider : ExportableBase, IDatabaseDiscoveryProvider, ISecureService, ICacheable<ServiceResponse<DatabaseInstanceInfo>>
     {
         private IAzureResourceManager _azureResourceManagerWrapper;

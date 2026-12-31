@@ -71,5 +71,87 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Connection
 
             Assert.That(conn.GetUnderlyingConnection().AccessToken, Is.EqualTo(token));
         }
+
+        [Test]
+        public void ExecuteActionAsyncConvertsProviderFailureAfterCancellation()
+        {
+            using var cts = new CancellationTokenSource();
+            var policy = RetryPolicyFactory.CreateNoRetryPolicy();
+            Task operation = policy.ExecuteActionAsync(_ =>
+            {
+                cts.Cancel();
+                return Task.FromException(new TestDbException());
+            }, cts.Token);
+
+            var error = Assert.ThrowsAsync<OperationCanceledException>(() => operation);
+            Assert.That(error.CancellationToken, Is.EqualTo(cts.Token));
+            Assert.That(operation.IsCanceled, Is.True);
+        }
+
+        [Test]
+        public void ExecuteActionAsyncCancelsDuringRetryDelay()
+        {
+            var policy = new RetryPolicy.ProgressiveRetryPolicy(
+                new AlwaysRetryStrategy(),
+                maxRetryCount: 5,
+                initialInterval: TimeSpan.FromSeconds(30),
+                increment: TimeSpan.Zero)
+            {
+                FastFirstRetry = false
+            };
+
+            using var cts = new CancellationTokenSource();
+            int attempts = 0;
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            Task actionTask = policy.ExecuteActionAsync(_ =>
+            {
+                attempts++;
+                if (attempts == 1)
+                {
+                    cts.CancelAfter(TimeSpan.FromMilliseconds(50));
+                }
+                return Task.FromException(new InvalidOperationException("transient"));
+            }, cts.Token);
+
+            Assert.ThrowsAsync<TaskCanceledException>(async () => await actionTask);
+            sw.Stop();
+
+            Assert.That(attempts, Is.EqualTo(1));
+            Assert.That(sw.Elapsed, Is.LessThan(TimeSpan.FromSeconds(5)), "Async retry delay should cancel promptly instead of blocking in Thread.Sleep.");
+        }
+
+        [Test]
+        public async Task ExecuteActionAsyncRetriesTransientFailuresAndSucceeds()
+        {
+            var policy = new RetryPolicy.ProgressiveRetryPolicy(
+                new AlwaysRetryStrategy(),
+                maxRetryCount: 3,
+                initialInterval: TimeSpan.FromMilliseconds(10),
+                increment: TimeSpan.Zero)
+            {
+                FastFirstRetry = true
+            };
+
+            int attempts = 0;
+            int result = await policy.ExecuteActionAsync(_ =>
+            {
+                attempts++;
+                if (attempts < 3)
+                {
+                    return Task.FromException<int>(new InvalidOperationException("transient"));
+                }
+                return Task.FromResult(42);
+            }, CancellationToken.None);
+
+            Assert.That(result, Is.EqualTo(42));
+            Assert.That(attempts, Is.EqualTo(3));
+        }
+
+        private sealed class AlwaysRetryStrategy : RetryPolicy.IErrorDetectionStrategy
+        {
+            public bool CanRetry(Exception ex) => true;
+            public bool ShouldIgnoreError(Exception ex) => false;
+        }
     }
 }

@@ -14,7 +14,11 @@ using Microsoft.SqlTools.Hosting.Protocol;
 using Microsoft.SqlTools.Hosting.Protocol.Channel;
 using Microsoft.SqlTools.Hosting.Protocol.Contracts;
 using Microsoft.SqlTools.Hosting.Protocol.Serializers;
+using Microsoft.SqlTools.ServiceLayer.QueryExecution.Contracts;
+using Microsoft.SqlTools.ServiceLayer.Test.Common.RequestContextMocking;
+using Newtonsoft.Json.Linq;
 using NUnit.Framework;
+using QueryTests = Microsoft.SqlTools.ServiceLayer.UnitTests.QueryExecution;
 
 namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Messaging
 {
@@ -120,6 +124,52 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Messaging
                 overrideExisting: false,
                 isParallelProcessingSupported: true);
             return (channel, dispatcher, handler);
+        }
+
+        [Test]
+        [Timeout(20_000)]
+        public async Task SummaryCancellationRespondsWhileOnlyParallelSlotIsOccupied()
+        {
+            var (channel, dispatcher, handler) = CreateDispatcher();
+            dispatcher.ParallelMessageProcessingLimit = 1;
+            dispatcher.ParallelMessageProcessing = true;
+            using var service = QueryTests.Common.GetPrimedExecutionService(null, true, false, false, null);
+            service.RegisterGridHandlers(new ProtocolEndpoint(channel, MessageProtocolType.LanguageServer) { MessageDispatcher = dispatcher });
+            const string owner = "test://selection";
+            service.ActiveQueries[owner] = QueryTests.Common.GetBasicExecutedQuery();
+            var started = NewSignal();
+            var pending = new TaskCompletionSource<ResultSetSubset>(TaskCreationOptions.RunContinuationsAsynchronously);
+            service.GridSelectionSummaryResultSubsetProvider = (_, token) =>
+            {
+                started.SetResult(true);
+                return pending.Task.WaitAsync(token);
+            };
+            var response = new EventFlowValidator<GridSelectionSummaryResponse>()
+                .AddSimpleErrorValidation((_, code) => Assert.That(code, Is.EqualTo(-32800))).Complete();
+
+            try
+            {
+                dispatcher.Start();
+                channel.Input.Messages.Writer.TryWrite(Message.Request(1, ParallelMethod, null));
+                await handler.FirstStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                var summary = service.HandleGridSelectionSummaryRequest(new GridSelectionSummaryRequestParams
+                {
+                    OwnerUri = owner,
+                    Selections = new[] { new TableSelectionRange { FromRow = 0, ToRow = 1, FromColumn = 0, ToColumn = 0 } }
+                }, response.Object);
+                await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                channel.Input.Messages.Writer.TryWrite(Message.Event(GridSelectionSummaryCancelEvent.Type.MethodName,
+                    JObject.FromObject(new GridSelectionSummaryCancelParams { OwnerUri = owner })));
+                await summary.WaitAsync(TimeSpan.FromSeconds(5));
+                response.Validate();
+            }
+            finally
+            {
+                pending.TrySetCanceled();
+                handler.Release.TrySetResult(true);
+                dispatcher.Stop();
+                channel.Stop();
+            }
         }
 
         [Test]

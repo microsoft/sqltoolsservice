@@ -16,11 +16,6 @@ namespace Microsoft.SqlTools.ResourceProvider.Core
     /// Default implementation for <see cref="IServerDiscoveryProvider"/> for Azure Sql servers.
     /// A discovery provider capable of finding Sql Azure servers for a specific Azure user account.
     /// </summary>
-    [Exportable(
-        ServerTypes.SqlServer,
-        Categories.Azure,
-        typeof(IServerDiscoveryProvider),
-        "Microsoft.SqlServer.ConnectionServices.Azure.AzureServerDiscoveryProvider")]
     internal class AzureSqlServerDiscoveryProvider : ExportableBase, IServerDiscoveryProvider, ISecureService
     {
         private IAzureResourceManager _azureResourceManagerWrapper;

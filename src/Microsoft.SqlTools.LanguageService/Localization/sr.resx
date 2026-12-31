@@ -191,6 +191,22 @@
     <comment>.
  Parameters: 0 - intent (string) </comment>
   </data>
+  <data name="DataverseFailoverPartnerUnsupported" xml:space="preserve">
+    <value>A Dataverse connection must target a single organization. Remove Failover Partner from the connection settings.</value>
+    <comment></comment>
+  </data>
+  <data name="SqlTokenAudienceMissing" xml:space="preserve">
+    <value>A SQL token request must specify an audience.</value>
+    <comment></comment>
+  </data>
+  <data name="SqlTokenAudienceMismatch" xml:space="preserve">
+    <value>The requested token audience does not match the configured SQL resource or the selected Dataverse organization.</value>
+    <comment></comment>
+  </data>
+  <data name="SqlTokenAudienceUnconfigured" xml:space="preserve">
+    <value>Configure a valid SQL resource for the selected cloud. In VS Code, check mssql.customEnvironment.sqlEndpoint. For standalone SQL Tools Service, check MSSQL_ENTRA_SQL_RESOURCE.</value>
+    <comment></comment>
+  </data>
   <data name="PeekDefinitionAzureError" xml:space="preserve">
     <value>This feature is currently not supported on Azure SQL DB and Data Warehouse: {0}</value>
     <comment>.

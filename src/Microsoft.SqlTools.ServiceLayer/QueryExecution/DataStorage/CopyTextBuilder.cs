@@ -286,7 +286,7 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution.DataStorage
                         BatchIndex = requestParams.BatchIndex,
                         RowsStartIndex = pageStartRowIndex,
                         RowsCount = rowsToFetch
-                    });
+                    }, cancellationToken);
 
                     for (int rowIndex = 0; rowIndex < subset.Rows.Length; rowIndex++)
                     {

@@ -28,6 +28,8 @@ using System.Data;
 using System.Data.Common;
 using Microsoft.Data.SqlClient;
 using System.Diagnostics.Contracts;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Microsoft.SqlTools.ServiceLayer.Connection.ReliableConnection
 {
@@ -193,6 +195,12 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection.ReliableConnection
                 return _connection.ExecuteNonQuery(_command);
             }
 
+            public override Task<int> ExecuteNonQueryAsync(CancellationToken cancellationToken)
+            {
+                ValidateConnectionIsSet();
+                return _connection.ExecuteNonQueryAsync(_command, cancellationToken);
+            }
+
             /// <summary>
             /// Executes the <see cref="System.Data.IDbCommand.CommandText"/> against the <see cref="System.Data.IDbCommand.Connection"/>
             /// and builds an <see cref="System.Data.IDataReader"/> using one of the <see cref="System.Data.CommandBehavior"/> values.
@@ -205,6 +213,12 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection.ReliableConnection
                 return (DbDataReader)_connection.ExecuteReader(_command, behavior);
             }
 
+            protected override Task<DbDataReader> ExecuteDbDataReaderAsync(CommandBehavior behavior, CancellationToken cancellationToken)
+            {
+                ValidateConnectionIsSet();
+                return _connection.ExecuteReaderAsync(_command, behavior, cancellationToken);
+            }
+
             /// <summary>
             /// Executes the query, and returns the first column of the first row in the
             /// resultset returned by the query. Extra columns or rows are ignored.
@@ -214,6 +228,12 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection.ReliableConnection
             {
                 ValidateConnectionIsSet();
                 return _connection.ExecuteScalar(_command);
+            }
+
+            public override Task<object> ExecuteScalarAsync(CancellationToken cancellationToken)
+            {
+                ValidateConnectionIsSet();
+                return _connection.ExecuteScalarAsync(_command, cancellationToken);
             }
 
             /// <summary>

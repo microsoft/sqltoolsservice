@@ -5,10 +5,17 @@
 
 #nullable disable
 using Microsoft.SqlTools.Hosting.Protocol.Contracts;
-using Microsoft.SqlTools.ServiceLayer.Admin.Contracts;
 
 namespace Microsoft.SqlTools.ServiceLayer.DisasterRecovery.Contracts
 {
+    /// <summary>
+    /// Parameters for the backup configuration information request
+    /// </summary>
+    public class BackupConfigInfoParams
+    {
+        public string OwnerUri { get; set; }
+    }
+
     /// <summary>
     /// Response class which returns backup configuration information
     /// </summary>
@@ -23,7 +30,7 @@ namespace Microsoft.SqlTools.ServiceLayer.DisasterRecovery.Contracts
     public class BackupConfigInfoRequest
     {
         public static readonly
-            RequestType<DefaultDatabaseInfoParams, BackupConfigInfoResponse> Type =
-                RequestType<DefaultDatabaseInfoParams, BackupConfigInfoResponse>.Create("backup/backupconfiginfo");
+            RequestType<BackupConfigInfoParams, BackupConfigInfoResponse> Type =
+                RequestType<BackupConfigInfoParams, BackupConfigInfoResponse>.Create("backup/backupconfiginfo");
     }
 }

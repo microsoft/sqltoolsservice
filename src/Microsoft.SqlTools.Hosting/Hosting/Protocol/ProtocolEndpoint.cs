@@ -194,10 +194,12 @@ namespace Microsoft.SqlTools.Hosting.Protocol
 
             try
             {
+                // Don't resume on the caller's scheduler: callers such as DacFx block on this task from a
+                // scheduler with limited concurrency, so a continuation queued there would never run.
                 await this.protocolChannel.MessageWriter.WriteRequest<TParams, TResult>(
                     requestType,
                     requestParams,
-                    requestId);
+                    requestId).ConfigureAwait(false);
             }
             catch
             {
@@ -208,7 +210,7 @@ namespace Microsoft.SqlTools.Hosting.Protocol
 
             if (responseTask != null)
             {
-                var responseMessage = await responseTask.Task;
+                var responseMessage = await responseTask.Task.ConfigureAwait(false);
 
                 return
                     responseMessage.Contents != null ?

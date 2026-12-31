@@ -6,7 +6,6 @@
 #nullable disable
 
 using System;
-using System.IO;
 using System.Linq;
 using Microsoft.SqlServer.Management.Smo;
 using Microsoft.SqlTools.Extensibility;
@@ -25,8 +24,7 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.ObjectExplorer
         public void Setup()
         {
             // Given the extension type loader is set to find SmoCollectionQuerier objects
-            var assembly = typeof(SmoQuerier).Assembly;
-            serviceProvider = ExtensionServiceProvider.CreateFromAssembliesInDirectory(Path.GetDirectoryName(assembly.Location), new string[] { Path.GetFileName(assembly.Location) });
+            serviceProvider = new RegisteredServiceProvider().RegisterObjectExplorerServices();
         }
 
         [Test]
@@ -108,10 +106,8 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.ObjectExplorer
 
         private static void VerifyQuerierLookup(Type smoType, Type querierType, bool expectExists)
         {
-            ExtensionServiceProvider serviceProvider = ExtensionServiceProvider.Create(new Type[] {
-                typeof(SqlTableQuerier),
-                typeof(SqlLinkedServerQuerier)
-            });
+            SmoQuerier[] queriers = [new SqlTableQuerier(), new SqlLinkedServerQuerier()];
+            RegisteredServiceProvider serviceProvider = new RegisteredServiceProvider().Register<SmoQuerier>(() => queriers);
             SmoQuerier querier = serviceProvider.GetService<SmoQuerier>(q => q.SupportedObjectTypes.Contains(smoType));
             if (expectExists)
             {

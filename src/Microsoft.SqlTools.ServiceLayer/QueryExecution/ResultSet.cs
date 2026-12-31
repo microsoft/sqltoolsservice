@@ -446,22 +446,26 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
 
                 // await the completion of available notification in case it is not already done before proceeding
                 //
-                await availableTask;
+                if (availableTask != null)
+                {
+                    await availableTask;
+                }
 
                 // now set the flag to indicate that we are done reading. this equates to Complete flag to be marked 'True' in any future notifications.
                 //
                 hasCompletedRead = true;
 
+                if (hasStartedRead)
+                {
+                    // Make a final call to SendCurrentResults() and await its completion. If the previously scheduled task already took care of latest status send then this should be a no-op
+                    //
+                    await SendCurrentResults();
 
-                // Make a final call to SendCurrentResults() and await its completion. If the previously scheduled task already took care of latest status send then this should be a no-op
-                //
-                await SendCurrentResults();
-
-
-                // and finally:
-                // Make a call to send ResultCompletion and await its completion. This is just for backward compatibility with older protocol
-                //
-                await (ResultCompletion?.Invoke(this) ?? Task.CompletedTask);
+                    // and finally:
+                    // Make a call to send ResultCompletion and await its completion. This is just for backward compatibility with older protocol
+                    //
+                    await (ResultCompletion?.Invoke(this) ?? Task.CompletedTask);
+                }
             }
         }
 
@@ -832,7 +836,7 @@ namespace Microsoft.SqlTools.ServiceLayer.QueryExecution
         {
 
             // Check if this result set is a showplan
-            if (Columns.Length == 1 && string.Compare(Columns[0].ColumnName, YukonXmlShowPlanColumn, StringComparison.OrdinalIgnoreCase) == 0)
+            if (Columns != null && Columns.Length == 1 && string.Compare(Columns[0].ColumnName, YukonXmlShowPlanColumn, StringComparison.OrdinalIgnoreCase) == 0)
             {
                 specialAction.ExpectYukonXMLShowPlan = true;
             }

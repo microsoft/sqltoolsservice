@@ -6,6 +6,7 @@
 using System;
 using System.Collections.Generic;
 using System.Data;
+using System.Data.Common;
 using Microsoft.Data.SqlClient;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
@@ -15,6 +16,8 @@ using Microsoft.SqlTools.BatchParser.Utility;
 using Microsoft.SqlServer.Management.Common;
 using Microsoft.SqlServer.Management.Smo;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Microsoft.SqlTools.ServiceLayer.Connection.ReliableConnection
 {
@@ -467,19 +470,29 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection.ReliableConnection
                 return result;
             };
 
-            DatabaseEngineEdition engineEdition = DatabaseEngineEdition.Unknown;
-            try
-            {
-                engineEdition = executeCommand(SqlConnectionHelperScripts.EngineEdition);
-            }
-            catch (SqlException)
-            {
-                // The default query contains a WITH (NOLOCK).  This doesn't work for Azure DW or SqlOnDemand, so when things don't work out, 
-                // we'll fall back to a version without NOLOCK and try again.
-                engineEdition = executeCommand(SqlConnectionHelperScripts.EngineEditionWithLock);
-            }
+            return ExecuteWithFallback(SqlConnectionHelperScripts.EngineEditionQueries, executeCommand);
+        }
 
-            return engineEdition;
+        /// <summary>
+        /// Runs each query in order and returns the first result that succeeds. A database error on any query but the
+        /// last is logged and the next query is tried, so an unsupported optional property can't fail the connection.
+        /// </summary>
+        internal static T ExecuteWithFallback<T>(IReadOnlyList<string> commandTexts, Func<string, T> executeCommand)
+        {
+            Validate.IsNotNull(nameof(commandTexts), commandTexts);
+            Validate.IsNotNull(nameof(executeCommand), executeCommand);
+
+            for (int i = 0; ; i++)
+            {
+                try
+                {
+                    return executeCommand(commandTexts[i]);
+                }
+                catch (DbException ex) when (i < commandTexts.Count - 1)
+                {
+                    Logger.Verbose($"Server info query {i} failed, trying a fallback query: {ex.Message}");
+                }
+            }
         }
 
         /// <summary>
@@ -818,6 +831,35 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection.ReliableConnection
         internal static ServerInfo ReadServerInfo(IDataReader reader)
         {
             reader.Read();
+            return ReadServerInfoRow(reader);
+        }
+
+        internal static async Task<ServerInfo> ReadDatabaseContextAsync(DbConnection connection, CancellationToken token)
+        {
+            using var command = connection.CreateCommand();
+            SetCommandTimeout(command);
+            command.CommandText = SqlConnectionHelperScripts.EngineEdition;
+            DbDataReader reader;
+            try
+            {
+                reader = await command.ExecuteReaderAsync(token).ConfigureAwait(false);
+            }
+            catch (SqlException) when (!token.IsCancellationRequested)
+            {
+                // Azure DW does not support the NOLOCK hint.
+                command.CommandText = SqlConnectionHelperScripts.EngineEditionWithLock;
+                reader = await command.ExecuteReaderAsync(token).ConfigureAwait(false);
+            }
+
+            using (reader)
+            {
+                await reader.ReadAsync(token).ConfigureAwait(false);
+                return ReadServerInfoRow(reader);
+            }
+        }
+
+        private static ServerInfo ReadServerInfoRow(IDataReader reader)
+        {
             int engineEditionId = Int32.Parse(reader[0].ToString(), CultureInfo.InvariantCulture);
             var serverInfo = new ServerInfo
             {
@@ -909,19 +951,7 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection.ReliableConnection
                 return serverInfo;
             };
 
-            ServerInfo result = null;
-            try
-            {
-                result = getServerInfo(SqlConnectionHelperScripts.EngineEdition);
-            }
-            catch (SqlException)
-            {
-                // The default query contains a WITH (NOLOCK).  This doesn't work for Azure DW, so when things don't work out, 
-                // we'll fall back to a version without NOLOCK and try again.
-                result = getServerInfo(SqlConnectionHelperScripts.EngineEditionWithLock);
-            }
-
-            return result;
+            return ExecuteWithFallback(SqlConnectionHelperScripts.ServerInfoQueries, getServerInfo);
         }
 
         public static string GetServerName(IDbConnection connection)

@@ -5,7 +5,6 @@
 
 #nullable disable
 
-using System.Composition;
 using System.Diagnostics;
 using System.Globalization;
 using Babel.ParserGenerator;
@@ -14,8 +13,6 @@ using Microsoft.SqlTools.Utility;
 
 namespace Microsoft.SqlTools.LanguageService.Formatter
 {
-
-    [Export(typeof(ASTNodeFormatterFactory))]
     internal class SqlSelectSpecificationFormatterFactory : ASTNodeFormatterFactoryT<SqlSelectSpecification>
     {
         protected override ASTNodeFormatter DoCreate(FormatterVisitor visitor, SqlSelectSpecification codeObject)

@@ -77,7 +77,7 @@ namespace Microsoft.SqlTools.ServiceLayer.IntegrationTests.Metadata
         /// Verify that the metadata service correctly returns details for user tables
         /// </summary>
         [Test]
-        public void MetadataReturnsUserTable()
+        public async Task MetadataReturnsUserTable()
         {
             this.testTableName += new Random().Next(1000000, 9999999).ToString();
 
@@ -88,8 +88,7 @@ namespace Microsoft.SqlTools.ServiceLayer.IntegrationTests.Metadata
             CreateTestTable(sqlConn, this.testTableSchema, this.testTableName);
 
             var metadata = new List<ObjectMetadata>();
-            MetadataService.ReadMetadata(sqlConn, metadata);
-            Assert.NotNull(metadata.Count > 0);
+            await MetadataService.ReadMetadataAsync(sqlConn, metadata);
 
             bool foundTestTable = false;
             foreach (var item in metadata)

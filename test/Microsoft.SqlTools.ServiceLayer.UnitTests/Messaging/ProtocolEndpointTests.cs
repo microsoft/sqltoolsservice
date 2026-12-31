@@ -53,6 +53,35 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.Messaging
         }
 
         /// <summary>
+        /// DacFx imports table data on a scheduler with limited concurrency and blocks on the Entra token
+        /// request from there (vscode-mssql#23299). The response must not need a free slot on that scheduler.
+        /// </summary>
+        [Test]
+        public async Task SyncWaitForResponseOnLimitedConcurrencySchedulerDoesNotDeadlock()
+        {
+            using var connection = new InMemoryProtocolConnection(parallelMessageProcessing: true);
+            var singleSlotScheduler = new ConcurrentExclusiveSchedulerPair(TaskScheduler.Default, maxConcurrencyLevel: 1).ConcurrentScheduler;
+
+            Task client = Task.Run(async () =>
+            {
+                Message request = await connection.ReadMessageAsync();
+                await connection.SendResponseAsync(request, request.Contents.ToObject<int>() + 1);
+            });
+
+            // Like DacFx's token callback, block the scheduler's only slot until the response arrives.
+            Task<int> blockedCaller = Task.Factory.StartNew(
+                () => connection.Endpoint.SendRequest(EchoRequest, 41, waitForResponse: true).GetAwaiter().GetResult(),
+                CancellationToken.None,
+                TaskCreationOptions.None,
+                singleSlotScheduler);
+
+            int result = await blockedCaller.WaitAsync(InMemoryProtocolConnection.Timeout);
+
+            Assert.That(result, Is.EqualTo(42));
+            await client.WaitAsync(InMemoryProtocolConnection.Timeout);
+        }
+
+        /// <summary>
         /// Sends <paramref name="count"/> requests from as many threads, released at the same time.
         /// </summary>
         private static Task<int>[] SendRequestsAtOnce(ProtocolEndpoint endpoint, int count)

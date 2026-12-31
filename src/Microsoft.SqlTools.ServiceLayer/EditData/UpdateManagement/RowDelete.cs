@@ -9,6 +9,8 @@ using System;
 using System.Data.Common;
 using System.Globalization;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.SqlTools.ServiceLayer.EditData.Contracts;
 using Microsoft.SqlTools.ServiceLayer.QueryExecution;
 using Microsoft.SqlTools.ServiceLayer.QueryExecution.Contracts;
@@ -84,41 +86,40 @@ namespace Microsoft.SqlTools.ServiceLayer.EditData.UpdateManagement
         {
             Validate.IsNotNull(nameof(connection), connection);
 
-            // Return a SqlCommand with formatted with the parameters from the where clause
             WhereClause where = GetWhereClause(true);
-            string commandText = GetCommandText(where.CommandText);
-            string verifyText = GetVerifyText(where.CommandText);
-            if (HasDuplicateRows(where, verifyText, connection))
-            {
-                throw new EditDataDeleteException("Cannot delete: Action will delete more than one row");
-            }
+            using var verification = CreateVerificationCommand(connection, where);
+            return CreateDeleteCommand(connection, where, verification, verification.ExecuteScalar());
+        }
 
+        internal override async Task<DbCommand> GetCommandAsync(DbConnection connection, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            WhereClause where = GetWhereClause(true);
+            using var verification = CreateVerificationCommand(connection, where);
+            object count = await verification.ExecuteScalarAsync(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            return CreateDeleteCommand(connection, where, verification, count);
+        }
+
+        private DbCommand CreateVerificationCommand(DbConnection connection, WhereClause where)
+        {
             DbCommand command = connection.CreateCommand();
-            command.CommandText = commandText;
+            command.CommandText = GetVerifyText(where.CommandText);
             command.Parameters.AddRange(where.Parameters.ToArray());
-
             return command;
         }
 
-        /// <summary>
-        /// Runs a query using the where clause to determine if duplicates are found (causes issues when deleting).
-        /// If duplicates are found, the check returns true, else it returns false;
-        /// </summary>
-        private bool HasDuplicateRows(WhereClause where, string input, DbConnection connection)
+        private DbCommand CreateDeleteCommand(DbConnection connection, WhereClause where, DbCommand verification, object count)
         {
-            using (DbCommand command = connection.CreateCommand())
+            if (Convert.ToInt32(count) > 1)
             {
-                command.CommandText = input;
-                command.Parameters.AddRange(where.Parameters.ToArray());
-                try
-                {
-                    return (Convert.ToInt32(command.ExecuteScalar())) > 1;
-                }
-                finally
-                {
-                    command.Parameters.Clear();
-                }
+                throw new EditDataDeleteException("Cannot delete: Action will delete more than one row");
             }
+            verification.Parameters.Clear();
+            DbCommand command = connection.CreateCommand();
+            command.CommandText = GetCommandText(where.CommandText);
+            command.Parameters.AddRange(where.Parameters.ToArray());
+            return command;
         }
 
         /// <summary>

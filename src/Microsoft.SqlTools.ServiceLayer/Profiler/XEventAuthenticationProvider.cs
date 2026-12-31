@@ -8,6 +8,7 @@ using System.Collections.Concurrent;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.Data.SqlClient;
+using Microsoft.SqlTools.LanguageService.Connection;
 using Microsoft.SqlTools.Utility;
 
 namespace Microsoft.SqlTools.ServiceLayer.Profiler
@@ -18,21 +19,21 @@ namespace Microsoft.SqlTools.ServiceLayer.Profiler
     /// </summary>
     internal class XEventAuthenticationProvider : SqlAuthenticationProvider
     {
-        private static readonly ConcurrentDictionary<(string accountId, string tenantId), Func<string, Task<(string token, DateTimeOffset expiresOn)>>> s_fetchers =
-            new ConcurrentDictionary<(string accountId, string tenantId), Func<string, Task<(string token, DateTimeOffset expiresOn)>>>();
+        private static readonly ConcurrentDictionary<(string accountId, string tenantId, string dataSource), Func<string, Task<(string token, DateTimeOffset expiresOn)>>> s_fetchers = new();
 
         private static readonly System.Threading.Lock s_registrationLock = new System.Threading.Lock();
         private static bool s_registered;
 
         /// <summary>
         /// Registers a token fetcher for the given <paramref name="accountId"/> / <paramref name="tenantId"/>
-        /// pair, and ensures this provider is registered with SqlClient for
+        /// pair and connection data source, and ensures this provider is registered with SqlClient for
         /// <see cref="SqlAuthenticationMethod.ActiveDirectoryInteractive"/>. Safe to call
         /// repeatedly; later registrations replace earlier ones for the same key.
         /// </summary>
         public static void Register(
             string accountId,
             string tenantId,
+            string dataSource,
             Func<string, Task<(string token, DateTimeOffset expiresOn)>> fetcher)
         {
             if (string.IsNullOrEmpty(accountId) || fetcher == null)
@@ -40,7 +41,7 @@ namespace Microsoft.SqlTools.ServiceLayer.Profiler
                 return;
             }
 
-            s_fetchers[(accountId, tenantId ?? string.Empty)] = fetcher;
+            s_fetchers[(accountId, tenantId ?? string.Empty, dataSource.ToUpperInvariant())] = fetcher;
             EnsureProviderRegistered();
         }
 
@@ -87,13 +88,15 @@ namespace Microsoft.SqlTools.ServiceLayer.Profiler
 
             var accountId = parameters.UserId ?? string.Empty;
             var tenantId = ExtractTenantFromAuthority(parameters.Authority);
+            // SqlClient sets ServerName from the client connection options, including the TDS port.
+            var dataSource = parameters.ServerName.ToUpperInvariant();
 
-            if (!s_fetchers.TryGetValue((accountId, tenantId), out var fetcher))
+            if (!s_fetchers.TryGetValue((accountId, tenantId, dataSource), out var fetcher))
             {
                 // Fallback: try any entry registered for this account regardless of tenant. This
                 // covers the rare case where the authority URL tenant doesn't exactly match what
                 // was registered (e.g. tenant GUID vs. friendly-name mismatch).
-                var fallback = s_fetchers.FirstOrDefault(kvp => kvp.Key.accountId == accountId);
+                var fallback = s_fetchers.FirstOrDefault(kvp => kvp.Key.accountId == accountId && kvp.Key.dataSource == dataSource);
                 if (fallback.Value == null)
                 {
                     // This should never happen in normal operation. XEventAuthenticationProvider
@@ -102,21 +105,16 @@ namespace Microsoft.SqlTools.ServiceLayer.Profiler
                     // reach here, the connection string was built with an accountId for which no
                     // fetcher was registered — indicating a programming error or an unexpected
                     // code path.
-                    string message = $"XEventAuthenticationProvider: no token fetcher registered for " +
-                        $"account '{accountId}' (tenant '{tenantId}'). This is a bug — the provider " +
-                        $"should only be invoked for accounts registered via {nameof(Register)}.";
+                    const string message = "XEventAuthenticationProvider: no token fetcher registered for the requested connection.";
                     Logger.Error(message);
                     throw new InvalidOperationException(message);
                 }
                 fetcher = fallback.Value;
             }
 
-            if (fetcher == null)
-            {
-                throw new Exception($"Unable to acquire token fetcher for account '{accountId}' (tenant '{tenantId}')");
-            }
-
-            var (token, expiresOn) = await fetcher(parameters.Resource).ConfigureAwait(false);
+            // The same account can profile multiple targets. Bind this request to XELite's own data source too.
+            string resource = SqlTokenAudience.FromEnvironment().Resolve(parameters.Resource, parameters.ServerName, out _);
+            var (token, expiresOn) = await fetcher(resource).ConfigureAwait(false);
             return new SqlAuthenticationToken(token, expiresOn);
         }
 

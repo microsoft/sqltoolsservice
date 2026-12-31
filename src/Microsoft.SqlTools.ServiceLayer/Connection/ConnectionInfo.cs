@@ -10,6 +10,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Data.Common;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.SqlServer.Management.Common;
 using Microsoft.SqlTools.LanguageService.Connection.Contracts;
@@ -53,6 +54,54 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
         internal readonly ConcurrentDictionary<string, DbConnection> ConnectionTypeToConnectionMap =
             new ConcurrentDictionary<string, DbConnection>();
 
+        internal SemaphoreSlim DefaultConnectionGate { get; } = new(1, 1);
+        internal SemaphoreSlim SecondaryConnectionGate { get; } = new(1, 1);
+        internal volatile string PendingSecondaryDatabase;
+
+        internal async Task EnterDatabaseContextAsync(CancellationToken cancellationToken)
+        {
+            // Wait for secondary opens first so an independent primary can still release SQL locks.
+            await SecondaryConnectionGate.WaitAsync(cancellationToken);
+            try
+            {
+                await DefaultConnectionGate.WaitAsync(cancellationToken);
+            }
+            catch
+            {
+                SecondaryConnectionGate.Release();
+                throw;
+            }
+        }
+
+        internal void ExitDatabaseContext()
+        {
+            DefaultConnectionGate.Release();
+            SecondaryConnectionGate.Release();
+        }
+
+        // The gate protects acquisition and eviction, but the write can finish concurrently
+        // with eviction. Whichever side releases the lease second owns disposal.
+        private DbConnection leasedEditConnection;
+
+        internal bool IsEditConnectionLeased(DbConnection connection)
+            => connection != null && Volatile.Read(ref leasedEditConnection) == connection;
+
+        internal void LeaseEditConnection(DbConnection connection)
+        {
+            if (Interlocked.CompareExchange(ref leasedEditConnection, connection, null) != null)
+            {
+                throw new InvalidOperationException(SR.EditDataCommitInProgress);
+            }
+        }
+
+        internal void ReleaseEditConnection(DbConnection connection)
+        {
+            if (Interlocked.CompareExchange(ref leasedEditConnection, null, connection) != connection)
+            {
+                connection.Dispose();
+            }
+        }
+
         /// <summary>
         /// Returns true if the db connection is to any cloud instance
         /// </summary>
@@ -90,6 +139,17 @@ namespace Microsoft.SqlTools.ServiceLayer.Connection
         /// so SMO can request a fresh token for the correct resource later. Set with the first AccessTokenCallback invocation.
         /// </summary>
         public string AzureResourceUri { get; set; }
+
+        internal async Task<string> GetAzureTokenAsync(CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var fetcher = AzureTokenFetcher;
+            return fetcher == null
+                ? ConnectionDetails.AzureAccountToken
+                : (await fetcher(AzureResourceUri).WaitAsync(cancellationToken)).token;
+        }
+
+        internal Contracts.ServerInfo InitialServerInfo { get; set; }
 
         /// <summary>
         /// Returns the connection Engine Edition

@@ -29,11 +29,9 @@
     "net10.0"
   ],
   "MainProjects": [
-    "Microsoft.SqlTools.Credentials",
     "Microsoft.SqlTools.ResourceProvider",
     "Microsoft.SqlTools.ServiceLayer",
-    "Microsoft.SqlTools.ManagedBatchParser",
-    "Microsoft.SqlTools.Migration"
+    "Microsoft.SqlTools.ManagedBatchParser"
   ],
   "FxBuildProjects": [
     {
@@ -63,15 +61,5 @@
     "Microsoft.SqlTools.SqlCore",
     "Microsoft.SqlTools.LanguageService"
   ],
-  "Projects": [
-    {
-      "Name": "Microsoft.SqlTools.Migration",
-      "PackageProjects": [
-        "Microsoft.SqlTools.Migration"
-      ],
-      "TestProjects": [
-        "Microsoft.SqlTools.Migration.UnitTests"
-      ]
-    }
-  ]
+  "Projects": []
 }

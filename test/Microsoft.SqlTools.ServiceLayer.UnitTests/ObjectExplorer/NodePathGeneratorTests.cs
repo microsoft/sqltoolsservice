@@ -214,7 +214,7 @@ namespace Microsoft.SqlTools.ServiceLayer.UnitTests.ObjectExplorer
                 NodeType = "Server",
                 NodeValue = serverName,
             };
-            var groupedDatabaseContext = new SmoQueryContext(new Server(), ExtensionServiceProvider.CreateDefaultServiceProvider(), () => true, null);
+            var groupedDatabaseContext = new SmoQueryContext(new Server(), new RegisteredServiceProvider().RegisterObjectExplorerServices(), () => true, null);
             var groupedDatabaseRoot = new TestTreeNode(groupedDatabaseContext)
             {
                 NodeType = "Database",

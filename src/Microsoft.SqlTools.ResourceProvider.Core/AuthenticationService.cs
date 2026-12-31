@@ -4,7 +4,6 @@
 //
 
 using System.Collections.Generic;
-using System.Composition;
 using System.Threading.Tasks;
 using Microsoft.SqlTools.Extensibility;
 using Microsoft.SqlTools.Hosting;
@@ -16,11 +15,10 @@ using Microsoft.SqlTools.Utility;
 namespace Microsoft.SqlTools.ResourceProvider.Core
 {
 
-    [Export(typeof(IHostedService))]
     public class AuthenticationService : HostedService<AuthenticationService>, IComposableService
     {
         /// <summary>
-        /// The default constructor is required for MEF-based composable services
+        /// Creates the service. Dependencies are looked up from the service provider
         /// </summary>
         public AuthenticationService()
         {

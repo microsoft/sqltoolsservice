@@ -18,7 +18,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Composition;
 using System.Linq;
 using Microsoft.SqlServer.Management.Smo;
 using Microsoft.SqlServer.Management.Smo.Broker;
@@ -48,7 +47,6 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
 				string queryBaseClass = "SmoQuerier";
 				PushIndent(indent);
 				WriteLine("");
-				WriteLine("[Export(typeof({0}))]", queryBaseClass);
 				WriteLine("internal partial class {0}Querier: {1}", nodeName, queryBaseClass);
 				WriteLine("{");
 				PushIndent(indent);
@@ -181,6 +179,21 @@ namespace Microsoft.SqlTools.SqlCore.ObjectExplorer.SmoModel
 				WriteLine("}"); // close Class
 				PopIndent();
 		}
+
+		/////////
+		// List every querier, so they can be registered without searching the assembly for them
+		/////////
+		WriteLine("");
+		WriteLine("    internal static class SmoQueriers");
+		WriteLine("    {");
+		WriteLine("        internal static SmoQuerier[] CreateAll() => new SmoQuerier[]");
+		WriteLine("        {");
+		foreach (var nodeName in allNodes)
+		{
+				WriteLine("            new {0}Querier(),", nodeName);
+		}
+		WriteLine("        };");
+		WriteLine("    }");
 #>
 }
 

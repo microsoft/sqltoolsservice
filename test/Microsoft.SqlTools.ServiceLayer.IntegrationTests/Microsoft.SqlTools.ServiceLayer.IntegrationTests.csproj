@@ -16,7 +16,6 @@
     <ProjectReference Include="../../src/Microsoft.SqlTools.SqlCore/Microsoft.SqlTools.SqlCore.csproj" />
     <ProjectReference Include="../../src/Microsoft.SqlTools.ManagedBatchParser/Microsoft.SqlTools.ManagedBatchParser.csproj" />
     <ProjectReference Include="../Microsoft.SqlTools.ServiceLayer.UnitTests/Microsoft.SqlTools.ServiceLayer.UnitTests.csproj" />
-    <ProjectReference Include="../Microsoft.SqlTools.Test.CompletionExtension/Microsoft.SqlTools.Test.CompletionExtension.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Moq" />
@@ -35,14 +34,6 @@
   <PropertyGroup Condition=" '$(Configuration)' == 'Integration' ">
     <DefineConstants>$(DefineConstants);WINDOWS_ONLY_BUILD</DefineConstants>
   </PropertyGroup>
-  <ItemGroup>
-    <Content Remove=".\Agent\NotebookResources\TestNotebook.ipynb" />
-    <EmbeddedResource Include=".\Agent\NotebookResources\TestNotebook.ipynb" />
-  </ItemGroup>
-  <ItemGroup>
-    <Compile Remove="AzureFunctions\AzureFunctionTestFiles\*" />
-    <None Include="AzureFunctions\AzureFunctionTestFiles\*" />
-  </ItemGroup>
   <ItemGroup>
     <None Remove="LanguageServer\AdventureWorksDeploymentTestScript.sql" />
     <None Remove="LanguageServer\AdventureWorksTestScript.sql" />

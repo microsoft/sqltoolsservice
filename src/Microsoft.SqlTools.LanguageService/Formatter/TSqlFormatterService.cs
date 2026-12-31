@@ -7,7 +7,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Composition;
 using System.Diagnostics;
 using System.IO;
 using System.Threading.Tasks;
@@ -26,7 +25,6 @@ using Range = Microsoft.SqlTools.LanguageService.Workspace.Contracts.Range;
 namespace Microsoft.SqlTools.LanguageService.Formatter
 {
 
-    [Export(typeof(IHostedService))]
     public class TSqlFormatterService : HostedService<TSqlFormatterService>, IComposableService
     {
         private FormatterSettings settings;
@@ -34,7 +32,7 @@ namespace Microsoft.SqlTools.LanguageService.Formatter
         private readonly ScriptDomSqlFormatter scriptDomFormatter;
 
         /// <summary>
-        /// The default constructor is required for MEF-based composable services
+        /// Creates the service with default formatting settings
         /// </summary>
         public TSqlFormatterService()
         {
@@ -402,7 +400,7 @@ namespace Microsoft.SqlTools.LanguageService.Formatter
             ParseResult result = Parser.Parse(input);
             FormatContext context = new FormatContext(result.Script, options);
 
-            FormatterVisitor visitor = new FormatterVisitor(context, ServiceProvider);
+            FormatterVisitor visitor = new FormatterVisitor(context);
             result.Script.Accept(visitor);
             if (verifyOutput)
             {

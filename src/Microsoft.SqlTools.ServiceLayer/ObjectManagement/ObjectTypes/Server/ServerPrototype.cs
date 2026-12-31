@@ -7,7 +7,6 @@ using System;
 using Microsoft.SqlServer.Management.Smo;
 using SMO = Microsoft.SqlServer.Management.Smo;
 using Microsoft.SqlServer.Management.Common;
-using Microsoft.SqlTools.ServiceLayer.ServerConfigurations;
 using System.Collections.Generic;
 using Microsoft.SqlTools.ServiceLayer.ObjectManagement.ObjectTypes.Server;
 using System.Linq;
@@ -22,7 +21,6 @@ namespace Microsoft.SqlTools.ServiceLayer.ObjectManagement
 
         private Server server;
         private ServerConnection sqlConnection;
-        private ServerConfigService configService;
 
         protected ServerData currentState;
         private ServerData originalState;
@@ -528,8 +526,7 @@ namespace Microsoft.SqlTools.ServiceLayer.ObjectManagement
         {
             this.server = server;
             this.sqlConnection = connection;
-            this.configService = new ServerConfigService();
-            this.currentState = new ServerData(server, this.configService);
+            this.currentState = new ServerData(server);
             this.originalState = (ServerData)this.currentState.Clone();
         }
 

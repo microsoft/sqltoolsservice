@@ -6,7 +6,6 @@
 using System;
 using Microsoft.SqlServer.Management.Smo;
 using SMO = Microsoft.SqlServer.Management.Smo;
-using Microsoft.SqlTools.ServiceLayer.ServerConfigurations;
 using Microsoft.SqlTools.Utility;
 using System.Collections.Generic;
 using Microsoft.SqlTools.ServiceLayer.ObjectManagement.ObjectTypes.Server;
@@ -70,7 +69,6 @@ namespace Microsoft.SqlTools.ServiceLayer.ObjectManagement
         private NumericServerProperty queryWait;
         private bool initialized = false;
         private Server server;
-        private ServerConfigService configService;
         private AffinityManager affinityManagerIOMask;
         private AffinityManager affinityManagerProcessorMask;
 
@@ -1105,7 +1103,6 @@ namespace Microsoft.SqlTools.ServiceLayer.ObjectManagement
             maxDegreeParallelism = new NumericServerProperty();
             queryWait = new NumericServerProperty();
             server = null!;
-            configService = null!;
             affinityManagerIOMask = new AffinityManager();
             affinityManagerProcessorMask = new AffinityManager();
         }
@@ -1116,10 +1113,9 @@ namespace Microsoft.SqlTools.ServiceLayer.ObjectManagement
         /// </summary>
         /// <param name="context">The context in which we are modifying an existing server</param>
         /// <param name="server">The server we are modifying</param>
-        public ServerData(Server server, ServerConfigService service)
+        public ServerData(Server server)
         {
             this.server = server;
-            this.configService = service;
             this.isYukonOrLater = (this.server.Information.Version.Major >= 9);
             this.isSqlServer64Bit = (this.server.Edition.Contains("(64 - bit)"));
             this.affinityManagerIOMask = new AffinityManager();

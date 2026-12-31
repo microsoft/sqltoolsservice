@@ -5,12 +5,10 @@
 
 #nullable disable
 
-using System.Composition;
 using Microsoft.SqlServer.Management.SqlParser.SqlCodeDom;
 
 namespace Microsoft.SqlTools.LanguageService.Formatter
 {
-    [Export(typeof(ASTNodeFormatterFactory))]
     internal class SqlBatchFormatterFactory : ASTNodeFormatterFactoryT<SqlBatch>
     {
         protected override ASTNodeFormatter DoCreate(FormatterVisitor visitor, SqlBatch codeObject)
