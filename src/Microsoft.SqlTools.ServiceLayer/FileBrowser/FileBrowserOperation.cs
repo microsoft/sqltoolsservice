@@ -132,6 +132,8 @@ namespace Microsoft.SqlTools.ServiceLayer.FileBrowser
                 List<FileTreeNode> currentChildren = this.fileTree.RootNode.Children;
                 FileTreeNode lastNode = null;
                 string pathSeparatorString = Convert.ToString(this.PathSeparator);
+                // Linux file systems (identified by '/' separator) are case-sensitive.
+                StringComparison pathComparison = this.PathSeparator == '/' ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
 
                 foreach (string dir in dirs)
                 {
@@ -143,7 +145,7 @@ namespace Microsoft.SqlTools.ServiceLayer.FileBrowser
                     FileTreeNode currentNode = null;
                     foreach (FileTreeNode node in currentChildren)
                     {
-                        if (node.Name == pathSeparatorString || string.Equals(node.Name, dir, StringComparison.OrdinalIgnoreCase))
+                        if (node.Name == pathSeparatorString || string.Equals(node.Name, dir, pathComparison))
                         {
                             currentNode = node;
                             break;
