@@ -7,10 +7,12 @@
 
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.SqlTools.ServiceLayer.Profiler.Contracts;
+using Microsoft.SqlTools.Utility;
 
 namespace Microsoft.SqlTools.ServiceLayer.Profiler
 {
@@ -21,6 +23,7 @@ namespace Microsoft.SqlTools.ServiceLayer.Profiler
     {
         private Lock sessionsLock = new();
 
+        // Listeners are called under this lock, one call at a time. Take it before sessionsLock.
         private Lock listenersLock = new();
 
         private struct Viewer
@@ -38,7 +41,8 @@ namespace Microsoft.SqlTools.ServiceLayer.Profiler
             }
         };
 
-        // XEvent Session Id's matched to the Profiler Id's watching them
+        // XEvent Session Id's matched to the Profiler Id's watching them. Replace a list, never change it: a listener
+        // may start or move a viewer while the list is being read
         private readonly Dictionary<SessionId, List<string>> sessionViewers = new Dictionary<SessionId, List<string>>();
 
         // XEvent Session Id's matched to their Profiler Sessions
@@ -47,17 +51,15 @@ namespace Microsoft.SqlTools.ServiceLayer.Profiler
         // ViewerId -> Viewer objects
         private readonly Dictionary<string, Viewer> allViewers = new Dictionary<string, Viewer>();
 
-        private readonly List<IProfilerSessionListener> listeners = new List<IProfilerSessionListener>();
+        // Replaced without a lock, never changed: a listener can be added while the others are being called
+        private ImmutableList<IProfilerSessionListener> listeners = ImmutableList<IProfilerSessionListener>.Empty;
 
         /// <summary>
         /// Registers a session event Listener to receive a callback when events arrive
         /// </summary>
         public void AddSessionListener(IProfilerSessionListener listener)
         {
-            lock (this.listenersLock)
-            {
-                this.listeners.Add(listener);
-            }
+            ImmutableInterlocked.Update(ref this.listeners, current => current.Add(listener));
         }
 
         /// <summary>
@@ -87,25 +89,23 @@ namespace Microsoft.SqlTools.ServiceLayer.Profiler
                 if (!this.allViewers.TryGetValue(viewerId, out viewer))
                 {
                     viewer = new Viewer(viewerId, true, session.Id);
-                    allViewers.Add(viewerId, viewer);
                 }
                 else
                 {
+                    // A viewer watches one XEvent session at a time, and is listed there once: creating a session and then
+                    // starting it both register the same viewer, and a second entry would send it every event twice
+                    if (this.sessionViewers.TryGetValue(viewer.xeSessionId, out List<string> previousViewers))
+                    {
+                        this.sessionViewers[viewer.xeSessionId] = previousViewers.Where(id => id != viewerId).ToList();
+                    }
                     viewer.active = true;
                     viewer.xeSessionId = session.Id;
                 }
+                // Viewer is a struct, so store the updated copy
+                allViewers[viewerId] = viewer;
 
                 // add viewer to XEvent session viewers
-                List<string> viewers;
-                if (this.sessionViewers.TryGetValue(session.Id, out viewers))
-                {
-                    viewers.Add(viewerId);
-                }
-                else
-                {
-                    viewers = new List<string>{ viewerId };
-                    sessionViewers.Add(session.Id, viewers);
-                }
+                this.sessionViewers[session.Id] = new List<string>(this.sessionViewers.GetValueOrDefault(session.Id, new List<string>())) { viewerId };
             }
 
             return true;
@@ -198,6 +198,27 @@ namespace Microsoft.SqlTools.ServiceLayer.Profiler
         }
 
         /// <summary>
+        /// Whether this session is the one monitored under its id. A session that was removed can still report
+        /// events or its end after a new session started with the same id. Call it under sessionsLock.
+        /// </summary>
+        private bool IsMonitored(ProfilerSession session)
+        {
+            return this.monitoredSessions.TryGetValue(session.XEventSession.Id, out var monitored)
+                && ReferenceEquals(monitored, session);
+        }
+
+        /// <summary>
+        /// Whether this viewer is active and watches this session. Call it under sessionsLock.
+        /// </summary>
+        private bool IsWatching(string viewerId, ProfilerSession session)
+        {
+            return IsMonitored(session)
+                && this.allViewers.TryGetValue(viewerId, out var viewer)
+                && viewer.active
+                && viewer.xeSessionId.Equals(session.XEventSession.Id);
+        }
+
+        /// <summary>
         /// Process a session for new XEvents (push-based delivery)
         /// </summary>
         private void ProcessSession(ProfilerSession session)
@@ -206,6 +227,7 @@ namespace Microsoft.SqlTools.ServiceLayer.Profiler
             {
                 Task.Run(() =>
                 {
+                    bool ended = false;
                     try
                     {
                         int totalEventsSent = 0;
@@ -224,11 +246,13 @@ namespace Microsoft.SqlTools.ServiceLayer.Profiler
                                 emptyReadsInARow = 0;
 
                                 // notify all active viewers for the session
+                                lock (this.listenersLock)
                                 lock (this.sessionsLock)
                                 {
                                     if (this.sessionViewers.TryGetValue(session.XEventSession.Id, out var viewerIds))
                                     {
-                                        foreach (string viewerId in viewerIds.Where(id => allViewers.TryGetValue(id, out var viewer) && viewer.active))
+                                        // Checked right before each call: the previous one may have moved this viewer or stopped the session
+                                        foreach (string viewerId in viewerIds.Where(id => IsWatching(id, session)))
                                         {
                                             SendEventsToListeners(viewerId, events);
                                         }
@@ -252,9 +276,8 @@ namespace Microsoft.SqlTools.ServiceLayer.Profiler
                                     if (emptyReadsInARow >= 2)
                                     {
                                         // Two consecutive empty reads after completion - buffer is fully drained
-                                        SendStoppedSessionInfoToListeners(session.XEventSession.Id, session.Error?.Message);
-                                        RemoveSession(session.XEventSession.Id, out ProfilerSession tempSession);
-                                        tempSession?.Dispose();
+                                        ended = true;
+                                        RemoveEndedSession(session);
                                         return;
                                     }
                                     // First empty read after completion - loop once more to catch any late events
@@ -270,42 +293,75 @@ namespace Microsoft.SqlTools.ServiceLayer.Profiler
                     finally
                     {
                         session.ExitProcessing();
+
+                        // An event, or the end of the stream, that arrived after the last read found this pass
+                        // still running, so its callback could not start another one. Start it here, also when a
+                        // listener threw, or that event waits until the next one arrives.
+                        if (!ended && (session.HasPendingEvents || session.Completed))
+                        {
+                            ProcessSession(session);
+                        }
                     }
                 });
             }
         }
 
         /// <summary>
-        /// Notify listeners about closed sessions
+        /// Remove a session whose stream ended, then tell its viewers. Listeners are called without sessionsLock,
+        /// so they can start or stop sessions, or wait for a thread that does.
         /// </summary>
-        private void SendStoppedSessionInfoToListeners(SessionId sessionId, string errorMessage)
+        private void RemoveEndedSession(ProfilerSession session)
         {
-            lock (listenersLock)
+            SessionId sessionId = session.XEventSession.Id;
+
+            // Held until the viewers are told, so that a new session's events come after the old session's end
+            lock (this.listenersLock)
             {
-                foreach (var listener in this.listeners)
+                List<string> viewerIds;
+                lock (this.sessionsLock)
                 {
-                    if (sessionViewers.TryGetValue(sessionId, out var viewerIds))
+                    if (!IsMonitored(session))
                     {
-                        foreach (string viewerId in viewerIds)
-                        {
-                            listener.SessionStopped(viewerId, sessionId, errorMessage);
-                        }
+                        return;
+                    }
+                    viewerIds = this.sessionViewers.GetValueOrDefault(sessionId, new List<string>());
+                    RemoveSession(sessionId, out _);
+                }
+                SendStoppedSessionInfoToListeners(viewerIds, sessionId, session.Error?.Message);
+            }
+            session.Dispose();
+        }
+
+        /// <summary>
+        /// Notify listeners about closed sessions. Call it under listenersLock.
+        /// </summary>
+        private void SendStoppedSessionInfoToListeners(List<string> viewerIds, SessionId sessionId, string errorMessage)
+        {
+            foreach (var listener in this.listeners)
+            {
+                foreach (string viewerId in viewerIds)
+                {
+                    try
+                    {
+                        listener.SessionStopped(viewerId, sessionId, errorMessage);
+                    }
+                    catch (Exception ex)
+                    {
+                        // The session is already removed, so nobody else would be told later
+                        Logger.Error(ex);
                     }
                 }
             }
         }
 
         /// <summary>
-        /// Notify listeners when new profiler events are available
+        /// Notify listeners when new profiler events are available. Call it under listenersLock.
         /// </summary>
         private void SendEventsToListeners(string sessionId, List<ProfilerEvent> events)
         {
-            lock (listenersLock)
+            foreach (var listener in this.listeners)
             {
-                foreach (var listener in this.listeners)
-                {
-                    listener.EventsAvailable(sessionId, events);
-                }
+                listener.EventsAvailable(sessionId, events);
             }
         }
 
